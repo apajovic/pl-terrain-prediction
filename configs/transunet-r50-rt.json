@@ -11,19 +11,47 @@
   },
   "wrap": true,
   "model": {
-    "name": "transunet-r50"
+    "name": "transunet-r50",
+    "params": {
+      "variant": "R50-ViT-B_16",
+      "img_size": 256,
+      "hidden_size": 512,
+      "num_layers": 8,
+      "num_heads": 8,
+      "mlp_dim": 2048,
+      "dropout_rate": 0.1,
+      "attention_dropout_rate": 0.0,
+      "decoder_channels": [256, 128, 64, 32],
+      "n_skip": 3
+    }
   },
   "training": {
     "batch_size": 8,
     "seed": 42,
     "device": "cuda",
+    "optimizer": "adamw",
     "lr": 0.0003,
-    "lr_step": 130,
-    "lr_gamma": 0.1,
-    "epochs": 10,
-    "n_trials": 10,
+    "weight_decay": 0.0001,
+    "scheduler": "warmup_cosine",
+    "warmup_epochs": 5,
+    "min_lr_ratio": 0.03,
+    "epochs": 150,
+    "val_split": 0.1,
+    "precision": "amp_fp16",
+    "grad_accum_steps": 2,
+    "grad_clip_norm": 1.0,
+    "early_stopping_patience": 20,
+    "allow_tf32": true,
+    "cudnn_benchmark": true,
+    "loss": {
+      "l1_weight": 0.05,
+      "gradient_weight": 0.05
+    },
     "model_out": "/home/aleksandar_pajovic/pl-terrain-prediction/output/transunet-r50-rt/transunet-r50-rt.pth",
-    "num_workers": 0,
+    "checkpoint_path": "/home/aleksandar_pajovic/pl-terrain-prediction/output/transunet-r50-rt/transunet-r50-rt.last.pt",
+    "num_workers": 4,
+    "prefetch_factor": 2,
+    "postprocess_best": false,
     "ddp": {
       "enabled": true,
       "backend": "nccl",

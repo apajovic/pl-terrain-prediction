@@ -80,10 +80,14 @@ python AML/submit_training.py AML/yaml_configs/train_transunet_rt.yaml
 ./AML/run_aml_training.sh AML/yaml_configs/train_pmnetv3.yaml
 ```
 
-### Run Optuna hyperparameter search
+### Run the resumable TransUNet architecture warm-up
 ```bash
-./AML/run_aml_training.sh AML/yaml_configs/train_optuna.yaml
+python AML/submit_training.py AML/yaml_configs/train_transunet_warmup.yaml
 ```
+
+This searches real TransUNet depth, width, head count, MLP ratio, decoder size,
+patch size, optimizer settings, and hybrid/non-hybrid variants on a bounded
+subset before writing the selected full-training config.
 
 ## Custom Configuration
 

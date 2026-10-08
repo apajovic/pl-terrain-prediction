@@ -50,13 +50,25 @@ Preprocessing is run automatically before training (unless skipped in config):
 - Saves processed tensors and images
 
 ### Training
-To train a model:
+To train the optimized unwrapped TransUNet recipe:
 ```bash
-python src/python/train.py
+python src/python/train.py --config configs/transunet-r50-rt.json
 ```
-- Model type is selected via `"model.name"` in `default_config.json` (default: `unet`).
-- Training, validation, and output paths are all configurable.
-- Hyperparameter search with Optuna can be enabled via config.
+
+Training writes the best inference weights to `training.model_out` and a full
+epoch checkpoint to `training.checkpoint_path`. Re-running the same command
+restores the model, optimizer, scheduler, AMP scaler, epoch, and best validation
+loss. Use `--from_scratch` only when an intentional restart is required.
+
+Before the full run, use the resumable low-cost architecture warm-up:
+```bash
+python src/python/tune_transunet.py --config configs/transunet-warmup.json
+```
+
+The warm-up uses a deterministic subset, short trials, Hyperband pruning, and a
+parameter-count penalty. Its SQLite study and per-trial checkpoints are stored
+under `output/transunet-warmup`; the selected full-training configuration is
+written to `output/transunet-warmup/best_config.json`.
 
 ### Evaluation
 To evaluate a trained model:
@@ -75,14 +87,19 @@ All settings are managed in `default_config.json` using subkeys for logical grou
     ...
   },
   "model": {
-    "name": "unet"
-    
+    "name": "transunet-r50",
+    "params": {
+      "hidden_size": 512,
+      "num_layers": 8,
+      "num_heads": 8
+    }
   },
   "training": {
-    "batch_size": 16,
+    "batch_size": 8,
     "epochs": 150,
-    "model_out": "./output/best_model.pth"
-    ...
+    "model_out": "./output/best_model.pth",
+    "checkpoint_path": "./output/last.pt",
+    "precision": "amp_fp16"
   },
   "output": {
     "metrics_out": "./output/metrics.txt"
@@ -91,7 +108,6 @@ All settings are managed in `default_config.json` using subkeys for logical grou
 ```
 
 ## Extending
-- Add new models in `src/python/models/` and update `get_model` in `train.py`.
+- Add new models in `src/python/models/` and update `get_model` in `models/__init__.py`.
 - Add new preprocessing or postprocessing steps as needed.
-
 

@@ -1,0 +1,61 @@
+{
+  "data": {
+    "skip_preprocess": true,
+    "input_dir": "./data/v3/buildingMap_unwrap",
+    "target_dir": "./data/v3/gainMap_unwrap",
+    "num_angles": 896,
+    "num_radii": 896,
+    "base_name": ""
+  },
+  "wrap": true,
+  "model": {
+    "name": "transunet-r50",
+    "params": {}
+  },
+  "training": {
+    "batch_size": 8,
+    "seed": 42,
+    "device": "cuda",
+    "optimizer": "adamw",
+    "lr": 0.0003,
+    "weight_decay": 0.0001,
+    "scheduler": "warmup_cosine",
+    "warmup_epochs": 1,
+    "min_lr_ratio": 0.05,
+    "epochs": 8,
+    "val_split": 0.15,
+    "precision": "amp_fp16",
+    "grad_accum_steps": 1,
+    "grad_clip_norm": 1.0,
+    "allow_tf32": true,
+    "cudnn_benchmark": true,
+    "num_workers": 4,
+    "prefetch_factor": 2,
+    "loss": {
+      "l1_weight": 0.05,
+      "gradient_weight": 0.05
+    }
+  },
+  "architecture_search": {
+    "study_name": "transunet-unwrap-warmup",
+    "n_trials": 20,
+    "epochs_per_trial": 8,
+    "max_samples": 1024,
+    "variants": ["ViT-SMOL", "R50-ViT-B_16"],
+    "hidden_sizes": [256, 384, 512],
+    "num_heads": [4, 8],
+    "min_layers": 4,
+    "max_layers": 10,
+    "layer_step": 2,
+    "mlp_ratios": [2, 3, 4],
+    "patch_sizes": [16, 32],
+    "decoder_profiles": ["small", "medium"],
+    "parameter_cost_weight": 0.01,
+    "output_dir": "./output/transunet-warmup",
+    "storage": "./output/transunet-warmup/study.db",
+    "best_config_out": "./output/transunet-warmup/best_config.json",
+    "final_epochs": 150,
+    "final_model_out": "./output/transunet-optimized/best.pth",
+    "final_checkpoint_path": "./output/transunet-optimized/last.pt"
+  }
+}

@@ -1,5 +1,52 @@
 # models/__init__.py
 # This package will contain all model definitions.
+import copy
+
+
+def _build_transunet(config, default_variant):
+    from .transunet import VisionTransformer as TransUNet
+    from .transunet import CONFIGS
+
+    model_params = config.get('model.params', {}) or {}
+    variant = model_params.get('variant', default_variant)
+    transunet_config = copy.deepcopy(CONFIGS[variant])
+
+    if 'hidden_size' in model_params:
+        transunet_config.hidden_size = int(model_params['hidden_size'])
+    if 'num_layers' in model_params:
+        transunet_config.transformer.num_layers = int(model_params['num_layers'])
+    if 'num_heads' in model_params:
+        transunet_config.transformer.num_heads = int(model_params['num_heads'])
+    if 'mlp_dim' in model_params:
+        transunet_config.transformer.mlp_dim = int(model_params['mlp_dim'])
+    if 'dropout_rate' in model_params:
+        transunet_config.transformer.dropout_rate = float(model_params['dropout_rate'])
+    if 'attention_dropout_rate' in model_params:
+        transunet_config.transformer.attention_dropout_rate = float(
+            model_params['attention_dropout_rate']
+        )
+    if 'decoder_channels' in model_params:
+        transunet_config.decoder_channels = tuple(model_params['decoder_channels'])
+    if 'n_skip' in model_params:
+        transunet_config.n_skip = int(model_params['n_skip'])
+    if 'patch_size' in model_params and not hasattr(transunet_config.patches, 'grid'):
+        patch_size = int(model_params['patch_size'])
+        transunet_config.patches.size = (patch_size, patch_size)
+
+    hidden_size = int(transunet_config.hidden_size)
+    num_heads = int(transunet_config.transformer.num_heads)
+    if hidden_size % num_heads != 0:
+        raise ValueError(
+            f"TransUNet hidden_size ({hidden_size}) must be divisible by "
+            f"num_heads ({num_heads})"
+        )
+
+    return TransUNet(
+        config=transunet_config,
+        img_size=int(model_params.get('img_size', 256)),
+    )
+
+
 def get_model(config):
     model_name = config.get('model.name', 'unet').lower()
     if model_name == 'unet':
@@ -18,23 +65,11 @@ def get_model(config):
         from .vgg16 import Model as VGG16
         return VGG16(config)
     elif model_name == 'transunet':
-        from .transunet import VisionTransformer as TransUNet
-        from .transunet import CONFIGS
-        import numpy as np
-        net =  TransUNet(config=CONFIGS['ViT-SMOL'])
-        return net
+        return _build_transunet(config, 'ViT-SMOL')
     elif model_name == 'transunet-r50':
-        from .transunet import VisionTransformer as TransUNet
-        from .transunet import CONFIGS
-        import numpy as np
-        net =  TransUNet(config=CONFIGS['R50-ViT-B_16'])
-        return net
+        return _build_transunet(config, 'R50-ViT-B_16')
     elif model_name == 'transunet-b32':
-        from .transunet import VisionTransformer as TransUNet
-        from .transunet import CONFIGS
-        import numpy as np
-        net =  TransUNet(config=CONFIGS['ViT-B_16'])
-        return net
+        return _build_transunet(config, 'ViT-B_32')
 
     elif model_name == 'tiny_vit':
         from .tiny_vit import TinyViT, tiny_vit_5m_256

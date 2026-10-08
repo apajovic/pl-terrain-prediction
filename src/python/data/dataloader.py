@@ -1,7 +1,7 @@
 # data/dataloader.py
 # DataLoader and preprocessing utilities
 import torch
-from torch.utils.data import Dataset, DataLoader, random_split, DistributedSampler
+from torch.utils.data import Dataset, DataLoader, random_split, DistributedSampler, Subset
 from torchvision import transforms
 from PIL import Image
 import os
@@ -171,7 +171,7 @@ class ImageToImageDataset(Dataset):
         return input_img, target_img
 
 
-def get_dataloaders(config, val_split=0.1, transform=BASIC_TRANSFORM, use_ddp=False):
+def get_dataloaders(config, val_split=None, transform=BASIC_TRANSFORM, use_ddp=False):
     """
     Get train and validation dataloaders.
 
@@ -187,14 +187,34 @@ def get_dataloaders(config, val_split=0.1, transform=BASIC_TRANSFORM, use_ddp=Fa
 
     target_dir = config.get('data.target_dir')
     dataset = ImageToImageDataset(input_dirs, target_dir, transform=transform)
+    seed = config.get('training.seed', 42)
+    max_samples = config.get('data.max_samples')
+    if max_samples is not None and int(max_samples) < len(dataset):
+        generator = torch.Generator().manual_seed(seed)
+        indices = torch.randperm(len(dataset), generator=generator)[:int(max_samples)].tolist()
+        dataset = Subset(dataset, indices)
+
     batch_size = config.get('training.batch_size', 16)
+    val_split = config.get('training.val_split', 0.1) if val_split is None else val_split
     val_size = int(len(dataset) * val_split)
+    val_size = max(1, val_size)
     train_size = len(dataset) - val_size
+    if train_size < 1:
+        raise ValueError("Dataset must contain at least two samples")
     train_dataset, val_dataset = random_split(
         dataset,
         [train_size, val_size],
-        generator=torch.Generator().manual_seed(config.get('training.seed', 42))
+        generator=torch.Generator().manual_seed(seed)
     )
+
+    num_workers = config.get('training.num_workers', 4)
+    loader_kwargs = {
+        'num_workers': num_workers,
+        'pin_memory': torch.cuda.is_available(),
+        'persistent_workers': num_workers > 0,
+    }
+    if num_workers > 0:
+        loader_kwargs['prefetch_factor'] = config.get('training.prefetch_factor', 2)
 
     if use_ddp:
         import torch.distributed as dist
@@ -218,21 +238,20 @@ def get_dataloaders(config, val_split=0.1, transform=BASIC_TRANSFORM, use_ddp=Fa
 
         train_loader = DataLoader(
             train_dataset, batch_size=batch_size, sampler=train_sampler,
-            num_workers=0, pin_memory=True,
+            **loader_kwargs,
         )
         val_loader = DataLoader(
             val_dataset, batch_size=batch_size, sampler=val_sampler,
-            num_workers=0, pin_memory=True,
+            **loader_kwargs,
         )
     else:
         train_loader = DataLoader(
             train_dataset, batch_size=batch_size, shuffle=True,
-            num_workers=config.get('training.num_workers', 4), pin_memory=True,
+            **loader_kwargs,
         )
         val_loader = DataLoader(
             val_dataset, batch_size=batch_size, shuffle=False,
-            num_workers=config.get('training.num_workers', 4), pin_memory=True,
+            **loader_kwargs,
         )
 
     return train_loader, val_loader
-

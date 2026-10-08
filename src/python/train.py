@@ -1,9 +1,11 @@
 # train.py
 # Main training script (configurable, supports Optuna, local/AML)
 import os
+import math
 from contextlib import nullcontext
 import torch
 import torch.distributed as dist
+import torch.nn.functional as F
 import mlflow
 
 from data.dataloader import get_dataloaders, ROW_SPLIT_TRANSFORM, BASIC_TRANSFORM
@@ -21,7 +23,6 @@ from ddp_utils import (
 import matplotlib.pyplot as plt
 from config import get_config
 from utils import set_seed
-import optuna
 from preprocess import unwrap_img
 from postprocess import wrap_img
 from metrics import rmse_to_dB
@@ -29,6 +30,164 @@ from models import get_model
 import tqdm
 import numpy as np
 import time
+
+
+class TerrainRegressionLoss(torch.nn.Module):
+    def __init__(self, gradient_weight=0.0, l1_weight=0.0):
+        super().__init__()
+        self.gradient_weight = float(gradient_weight)
+        self.l1_weight = float(l1_weight)
+
+    def forward(self, outputs, targets):
+        loss = F.mse_loss(outputs, targets)
+        if self.l1_weight > 0:
+            loss = loss + self.l1_weight * F.l1_loss(outputs, targets)
+        if self.gradient_weight > 0:
+            output_dx = outputs[..., :, 1:] - outputs[..., :, :-1]
+            target_dx = targets[..., :, 1:] - targets[..., :, :-1]
+            output_dy = outputs[..., 1:, :] - outputs[..., :-1, :]
+            target_dy = targets[..., 1:, :] - targets[..., :-1, :]
+            gradient_loss = F.l1_loss(output_dx, target_dx) + F.l1_loss(
+                output_dy, target_dy
+            )
+            loss = loss + self.gradient_weight * gradient_loss
+        return loss
+
+
+def build_optimizer(model, config):
+    optimizer_type = config.get("training.optimizer", "adamw").lower()
+    optimizer_kwargs = {
+        "lr": config.get("training.lr", 3e-4),
+        "weight_decay": config.get("training.weight_decay", 1e-4),
+    }
+    if optimizer_type == "adamw":
+        return torch.optim.AdamW(
+            model.parameters(),
+            betas=tuple(config.get("training.betas", [0.9, 0.999])),
+            **optimizer_kwargs,
+        )
+    if optimizer_type == "adam":
+        optimizer_kwargs.pop("weight_decay")
+        return torch.optim.Adam(model.parameters(), **optimizer_kwargs)
+    raise ValueError(f"Unsupported optimizer: {optimizer_type}")
+
+
+def build_scheduler(optimizer, config, num_epochs):
+    scheduler_type = config.get("training.scheduler", "warmup_cosine").lower()
+    if scheduler_type == "step":
+        return torch.optim.lr_scheduler.StepLR(
+            optimizer,
+            step_size=config.get("training.lr_step", 80),
+            gamma=config.get("training.lr_gamma", 0.1),
+        )
+    if scheduler_type != "warmup_cosine":
+        raise ValueError(f"Unsupported scheduler: {scheduler_type}")
+
+    warmup_epochs = min(
+        int(config.get("training.warmup_epochs", 5)),
+        max(0, num_epochs - 1),
+    )
+    min_lr_ratio = float(config.get("training.min_lr_ratio", 0.03))
+
+    def lr_lambda(epoch):
+        if warmup_epochs > 0 and epoch < warmup_epochs:
+            return max(min_lr_ratio, float(epoch + 1) / warmup_epochs)
+        progress = (epoch - warmup_epochs) / max(1, num_epochs - warmup_epochs - 1)
+        cosine = 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress)))
+        return min_lr_ratio + (1.0 - min_lr_ratio) * cosine
+
+    return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
+
+
+def checkpoint_path_for(config, model_path):
+    configured_path = config.get("training.checkpoint_path")
+    if configured_path:
+        return configured_path
+    stem, _ = os.path.splitext(model_path)
+    return f"{stem}.last.pt"
+
+
+def autocast_context(device, enabled, dtype):
+    if not enabled:
+        return nullcontext()
+    return torch.autocast(device_type=device.type, dtype=dtype)
+
+
+def model_state_dict(model):
+    if isinstance(model, torch.nn.parallel.DistributedDataParallel):
+        model = model.module
+    return model.state_dict()
+
+
+def load_model_state(model, state_dict):
+    target_model = (
+        model.module
+        if isinstance(model, torch.nn.parallel.DistributedDataParallel)
+        else model
+    )
+    try:
+        target_model.load_state_dict(state_dict)
+    except RuntimeError:
+        stripped_state = {
+            key.removeprefix("module."): value for key, value in state_dict.items()
+        }
+        target_model.load_state_dict(stripped_state)
+
+
+def save_training_checkpoint(
+    path,
+    model,
+    optimizer,
+    scheduler,
+    scaler,
+    epoch,
+    best_val_loss,
+    config,
+):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    checkpoint = {
+        "format_version": 2,
+        "epoch": epoch,
+        "model_state": model_state_dict(model),
+        "optimizer_state": optimizer.state_dict(),
+        "scheduler_state": scheduler.state_dict(),
+        "scaler_state": scaler.state_dict(),
+        "best_val_loss": best_val_loss,
+        "config": config.as_dict(),
+    }
+    temporary_path = f"{path}.tmp"
+    torch.save(checkpoint, temporary_path)
+    os.replace(temporary_path, path)
+
+
+def resume_training(
+    checkpoint_path,
+    legacy_model_path,
+    model,
+    optimizer,
+    scheduler,
+    scaler,
+    device,
+):
+    path = checkpoint_path if os.path.exists(checkpoint_path) else legacy_model_path
+    if not path or not os.path.exists(path):
+        return 0, float("inf"), None
+
+    checkpoint = torch.load(path, map_location=device)
+    if isinstance(checkpoint, dict) and "model_state" in checkpoint:
+        load_model_state(model, checkpoint["model_state"])
+        optimizer.load_state_dict(checkpoint["optimizer_state"])
+        scheduler.load_state_dict(checkpoint["scheduler_state"])
+        if checkpoint.get("scaler_state"):
+            scaler.load_state_dict(checkpoint["scaler_state"])
+        return (
+            int(checkpoint.get("epoch", -1)) + 1,
+            float(checkpoint.get("best_val_loss", float("inf"))),
+            path,
+        )
+
+    load_model_state(model, checkpoint)
+    return 0, float("inf"), path
 
 
 def preprocess_data(config):
@@ -68,7 +227,19 @@ def postprocess_and_plot(pred_tensor, config, save_dir=None, show=True):
     return wrapped
 
 
-def train_one_epoch(model, loader, criterion, optimizer, device, epoch=0, grad_accum_steps=1):
+def train_one_epoch(
+    model,
+    loader,
+    criterion,
+    optimizer,
+    device,
+    epoch=0,
+    grad_accum_steps=1,
+    scaler=None,
+    amp_enabled=False,
+    amp_dtype=torch.float16,
+    grad_clip_norm=0.0,
+):
     model.train()
     running_loss = 0.0
 
@@ -90,7 +261,7 @@ def train_one_epoch(model, loader, criterion, optimizer, device, epoch=0, grad_a
     ddp_model = model  # might be DDP-wrapped or plain
     use_no_sync = isinstance(model, torch.nn.parallel.DistributedDataParallel) and grad_accum_steps > 1
 
-    optimizer.zero_grad()
+    optimizer.zero_grad(set_to_none=True)
     for step_idx, (inputs, targets) in enumerate(progress_bar):
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
@@ -104,17 +275,29 @@ def train_one_epoch(model, loader, criterion, optimizer, device, epoch=0, grad_a
             ctx = nullcontext()
 
         with ctx:
-            outputs = model(inputs)
-            loss = criterion(outputs, targets)
-            # Scale loss by accumulation steps so the effective LR stays the same
-            scaled_loss = loss / grad_accum_steps
-            scaled_loss.backward()
+            with autocast_context(device, amp_enabled, amp_dtype):
+                outputs = model(inputs)
+                loss = criterion(outputs, targets)
+                scaled_loss = loss / grad_accum_steps
+            if scaler is not None and scaler.is_enabled():
+                scaler.scale(scaled_loss).backward()
+            else:
+                scaled_loss.backward()
 
         running_loss += loss.item()
 
         if is_sync_step:
-            optimizer.step()
-            optimizer.zero_grad()
+            if scaler is not None and scaler.is_enabled():
+                if grad_clip_norm > 0:
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                if grad_clip_norm > 0:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)
+                optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
 
         if is_main_process():
             progress_bar.set_postfix(loss=loss.item())
@@ -132,7 +315,15 @@ def train_one_epoch(model, loader, criterion, optimizer, device, epoch=0, grad_a
     return avg_loss
 
 
-def validate(model, loader, criterion, device):
+def validate(
+    model,
+    loader,
+    criterion,
+    device,
+    amp_enabled=False,
+    amp_dtype=torch.float16,
+    collect_predictions=False,
+):
     model.eval()
     val_loss = 0.0
     preds = []
@@ -140,12 +331,13 @@ def validate(model, loader, criterion, device):
         for inputs, targets in loader:
             inputs = inputs.to(device, non_blocking=True)
             targets = targets.to(device, non_blocking=True)
-            outputs = model(inputs)
-            val_loss += criterion(outputs, targets).item()
-            # Move to CPU immediately — no reason to keep val preds on GPU
-            preds.append(outputs.detach().cpu())
+            with autocast_context(device, amp_enabled, amp_dtype):
+                outputs = model(inputs)
+                val_loss += criterion(outputs, targets).item()
+            if collect_predictions:
+                preds.append(outputs.detach().cpu())
 
-    preds = torch.cat(preds, dim=0) if preds else torch.tensor([])
+    preds = torch.cat(preds, dim=0) if preds else None
 
     # Synchronize validation loss across all processes (scalar only — NO gather)
     avg_loss = val_loss / len(loader)
@@ -157,40 +349,10 @@ def validate(model, loader, criterion, device):
     return avg_loss, preds
 
 
-def objective(trial, num_epochs=10):
-    config = get_config()
-    set_seed(config.get("training.seed", 42))
-
-    lr = trial.suggest_loguniform("lr", 1e-5, 1e-3)
-    channels = trial.suggest_categorical("channels", [8, 16, 32, 64])
-    layers = trial.suggest_categorical("layers", [3, 5, 7])
-
-    config.config["model"]["params"]["channels"] = channels
-    config.config["model"]["params"]["layers"] = layers
-
-    device_optuna = torch.device(config.get("training.device", "cpu"))
-    model = get_model(config).to(device_optuna)
-    if torch.cuda.device_count() > 1:
-        model = torch.nn.DataParallel(model)
-    two_channel_split = config.get("data.split_channels", False)
-    input_dirs = config.get("data.input_dirs", None)
-    has_multiple_input_dirs = input_dirs is not None and isinstance(input_dirs, list) and len(input_dirs) > 1
-    transform = ROW_SPLIT_TRANSFORM if (two_channel_split and not has_multiple_input_dirs) else BASIC_TRANSFORM
-    train_loader, val_loader = get_dataloaders(config, val_split=0.1, transform=transform)
-
-    criterion = torch.nn.MSELoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-    for _ in range(num_epochs):
-        train_one_epoch(model, train_loader, criterion, optimizer, device_optuna)
-
-    val_loss, _ = validate(model, val_loader, criterion, device_optuna)
-    return val_loss
-
-
 def main(config):
     # ── DDP init ──────────────────────────────────────────────────────
     if dist.is_available() and int(os.environ.get("WORLD_SIZE", 1)) > 1:
-        initialize_ddp()
+        initialize_ddp(config.get("training.ddp.backend", "nccl"))
 
     if is_main_process():
         print("Loaded config:", config.as_dict())
@@ -203,7 +365,12 @@ def main(config):
         device = torch.device(f"cuda:{local_rank}")
     else:
         device = torch.device(config.get("training.device", "cpu"))
-    config.config["device"] = device
+    config.set("device", str(device))
+    if device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = config.get("training.allow_tf32", True)
+        torch.backends.cudnn.allow_tf32 = config.get("training.allow_tf32", True)
+        torch.backends.cudnn.benchmark = config.get("training.cudnn_benchmark", True)
+        torch.set_float32_matmul_precision("high")
 
     # ── Preprocessing (rank 0 only) ──────────────────────────────────
     if is_main_process():
@@ -223,7 +390,7 @@ def main(config):
     transform = ROW_SPLIT_TRANSFORM if (two_channel_split and not has_multiple_input_dirs) else BASIC_TRANSFORM
 
     train_loader, val_loader = get_dataloaders(
-        config, val_split=0.1, transform=transform, use_ddp=is_distributed_training()
+        config, transform=transform, use_ddp=is_distributed_training()
     )
     if is_main_process():
         print("Data loaders ready.")
@@ -247,45 +414,47 @@ def main(config):
     if is_main_process():
         print(f"Model '{config.get('model.name', 'unet')}' initialized.")
 
-    # ── Checkpoint ───────────────────────────────────────────────────
+    # ── Optimiser / scheduler / checkpoint ───────────────────────────
     model_path = config.get("training.model_out", "./best_model.pth")
-    if not config.get("training.from_scratch", False) and os.path.exists(model_path):
-        if is_main_process():
-            print(f"Loading model weights from checkpoint: {model_path}")
-
-        map_location = {"cuda:0": f"cuda:{local_rank}"} if is_distributed_training() else device
-        checkpoint = torch.load(model_path, map_location=map_location)
-
-        try:
-            model.load_state_dict(checkpoint)
-        except RuntimeError:
-            if isinstance(model, torch.nn.parallel.DistributedDataParallel):
-                new_state_dict = {f'module.{k}': v for k, v in checkpoint.items() if not k.startswith('module.')}
-                model.load_state_dict(new_state_dict if new_state_dict else checkpoint)
-            else:
-                raise
-
-        if is_main_process():
-            print("Checkpoint loaded successfully.")
-    else:
-        if is_main_process():
-            print("Training from scratch (no checkpoint loaded).")
-
-    # ── Optimiser / scheduler ────────────────────────────────────────
-    criterion = torch.nn.MSELoss()
-    optimizer_type = config.get("training.optimizer", "adam").lower()
-    if optimizer_type == "adamw":
-        optimizer = torch.optim.AdamW(model.parameters(), lr=config.get("training.lr", 1e-4))
-    else:
-        optimizer = torch.optim.Adam(model.parameters(), lr=config.get("training.lr", 1e-4))
-    scheduler = torch.optim.lr_scheduler.StepLR(
-        optimizer,
-        step_size=config.get("training.lr_step", 80),
-        gamma=config.get("training.lr_gamma", 0.1),
+    checkpoint_path = checkpoint_path_for(config, model_path)
+    num_epochs = int(config.get("training.epochs", 150))
+    train_criterion = TerrainRegressionLoss(
+        gradient_weight=config.get("training.loss.gradient_weight", 0.0),
+        l1_weight=config.get("training.loss.l1_weight", 0.0),
     )
-    num_epochs = config.get("training.epochs", 150)
+    val_criterion = torch.nn.MSELoss()
+    optimizer = build_optimizer(model, config)
+    scheduler = build_scheduler(optimizer, config, num_epochs)
+
+    precision = config.get("training.precision", "amp_fp16").lower()
+    amp_enabled = device.type == "cuda" and precision in {"amp_fp16", "amp_bf16"}
+    amp_dtype = torch.bfloat16 if precision == "amp_bf16" else torch.float16
+    scaler = torch.cuda.amp.GradScaler(
+        enabled=amp_enabled and amp_dtype == torch.float16
+    )
+
+    start_epoch = 0
     best_val_loss = float("inf")
-    best_preds = None
+    if not config.get("training.from_scratch", False):
+        start_epoch, best_val_loss, resumed_path = resume_training(
+            checkpoint_path,
+            model_path,
+            model,
+            optimizer,
+            scheduler,
+            scaler,
+            device,
+        )
+        if is_main_process():
+            if resumed_path:
+                print(
+                    f"Resumed from {resumed_path} at epoch {start_epoch + 1}; "
+                    f"best val loss={best_val_loss:.6f}"
+                )
+            else:
+                print("No checkpoint found; training from scratch.")
+    elif is_main_process():
+        print("Training from scratch (--from_scratch).")
 
     # ── MLflow (rank 0 only) ─────────────────────────────────────────
     if is_main_process():
@@ -298,26 +467,48 @@ def main(config):
             "batch_size": config.get("training.batch_size", 16),
             "epochs": num_epochs,
             "model": config.get("model.name", "unet"),
-            "channels": config.get("model.params.channels", 16),
-            "layers": config.get("model.params.layers", 7),
+            "variant": config.get("model.params.variant", ""),
+            "hidden_size": config.get("model.params.hidden_size", 0),
+            "num_layers": config.get("model.params.num_layers", 0),
+            "num_heads": config.get("model.params.num_heads", 0),
+            "precision": precision,
             "num_gpus": get_world_size(),
         })
 
     # ── Training loop ────────────────────────────────────────────────
-    grad_accum_steps = int(os.environ.get("GRAD_ACCUM_STEPS", 1))
+    grad_accum_steps = int(
+        os.environ.get(
+            "GRAD_ACCUM_STEPS",
+            config.get("training.grad_accum_steps", 1),
+        )
+    )
+    grad_clip_norm = float(config.get("training.grad_clip_norm", 1.0))
+    early_stopping_patience = int(
+        config.get("training.early_stopping_patience", 0)
+    )
+    epochs_without_improvement = 0
     if is_main_process() and grad_accum_steps > 1:
         print(f"Using gradient accumulation: {grad_accum_steps} micro-steps per optimizer step")
         print(f"Effective batch size = {config.get('training.batch_size', 16)} × {get_world_size()} × {grad_accum_steps}")
 
-    for epoch in range(num_epochs):
+    for epoch in range(start_epoch, num_epochs):
         if is_main_process():
             print(f"Epoch {epoch+1}/{num_epochs} starting...")
 
         train_loss = train_one_epoch(
-            model, train_loader, criterion, optimizer, device,
+            model, train_loader, train_criterion, optimizer, device,
             epoch=epoch, grad_accum_steps=grad_accum_steps,
+            scaler=scaler, amp_enabled=amp_enabled, amp_dtype=amp_dtype,
+            grad_clip_norm=grad_clip_norm,
         )
-        val_loss, preds = validate(model, val_loader, criterion, device)
+        val_loss, _ = validate(
+            model,
+            val_loader,
+            val_criterion,
+            device,
+            amp_enabled=amp_enabled,
+            amp_dtype=amp_dtype,
+        )
         scheduler.step()
 
         if is_main_process():
@@ -326,27 +517,73 @@ def main(config):
                 f"Val Loss: {val_loss:.4f} | "
                 f"RMSE in DB: {rmse_to_dB(np.sqrt(val_loss)):.6f}"
             )
-            mlflow.log_metrics({"train_loss": train_loss, "val_loss": val_loss}, step=epoch)
+            mlflow.log_metrics(
+                {
+                    "train_loss": train_loss,
+                    "val_loss": val_loss,
+                    "lr": optimizer.param_groups[0]["lr"],
+                },
+                step=epoch,
+            )
 
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
-                best_preds = preds
-                os.makedirs(os.path.dirname(model_path), exist_ok=True)
-                model_state = model.module.state_dict() if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model.state_dict()
-                torch.save(model_state, model_path)
-                torch.save(model_state, model_path.replace('.pth', f'_epoch{epoch+1}.pth'))
+                epochs_without_improvement = 0
+                os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
+                torch.save(model_state_dict(model), model_path)
                 mlflow.log_artifact(model_path, artifact_path="models")
                 print(f"New best model saved at epoch {epoch+1} with val loss {val_loss:.4f}")
+            else:
+                epochs_without_improvement += 1
+
+            save_training_checkpoint(
+                checkpoint_path,
+                model,
+                optimizer,
+                scheduler,
+                scaler,
+                epoch,
+                best_val_loss,
+                config,
+            )
+
+        if is_distributed_training():
+            synchronize()
+
+        should_stop = (
+            early_stopping_patience > 0
+            and epochs_without_improvement >= early_stopping_patience
+        )
+        if is_distributed_training():
+            stop_tensor = torch.tensor(
+                int(should_stop), dtype=torch.int32, device=device
+            )
+            dist.broadcast(stop_tensor, src=0)
+            should_stop = bool(stop_tensor.item())
+        if should_stop:
+            if is_main_process():
+                print(f"Early stopping after {epoch + 1} epochs.")
+            break
 
     # ── Post-processing ──────────────────────────────────────────────
-    if best_preds is not None and is_main_process():
-        print("Postprocessing and plotting best predictions...")
-        postprocess_and_plot(best_preds, config, save_dir=config.get("output.wrap_pred_dir"), show=True)
-        print("Postprocessing done.")
-        metrics_path = config.get("output.metrics_out", "./metrics.txt")
-        os.makedirs(os.path.dirname(metrics_path), exist_ok=True)
-        if os.path.exists(metrics_path):
-            mlflow.log_artifact(metrics_path, artifact_path="metrics")
+    if config.get("training.postprocess_best", False) and os.path.exists(model_path):
+        load_model_state(model, torch.load(model_path, map_location=device))
+        _, best_preds = validate(
+            model,
+            val_loader,
+            val_criterion,
+            device,
+            amp_enabled=amp_enabled,
+            amp_dtype=amp_dtype,
+            collect_predictions=True,
+        )
+        if is_main_process() and best_preds is not None:
+            postprocess_and_plot(
+                best_preds,
+                config,
+                save_dir=config.get("output.wrap_pred_dir"),
+                show=False,
+            )
 
     if is_main_process():
         mlflow.end_run()
@@ -363,11 +600,9 @@ if __name__ == "__main__":
     parser.add_argument("--from_scratch", action="store_true", help="Ignore checkpoint and train from scratch")
     args = parser.parse_args()
     config = get_config(args.config)
-    config.config["training.from_scratch"] = args.from_scratch
+    config.set("training.from_scratch", args.from_scratch)
     if args.optuna:
-        print("Optuna hyperparameter search enabled.")
-        study = optuna.create_study(direction="minimize")
-        study.optimize(objective, n_trials=config.get("training.n_trials", 10))
-        print("Best trial:", study.best_trial.params)
+        from tune_transunet import run_search
+        run_search(config)
     else:
         main(config)

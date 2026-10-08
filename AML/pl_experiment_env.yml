@@ -17,6 +17,7 @@ dependencies:
       - optuna
       - tqdm
       - mlflow
+      - ml-collections
       - azureml-mlflow
       - azure-ai-ml
       - azure-core

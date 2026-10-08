@@ -28,5 +28,12 @@ class Config:
     def as_dict(self):
         return self.config
 
+    def set(self, key, value):
+        keys = key.split('.')
+        target = self.config
+        for part in keys[:-1]:
+            target = target.setdefault(part, {})
+        target[keys[-1]] = value
+
 def get_config(config_path="default_config.json"):
     return Config(config_path)
