@@ -62,6 +62,12 @@ def trial_config(base_config, trial):
         "large": [384, 192, 96, 48],
     }[decoder_profile]
 
+    dropout_rates = search.get("dropout_rates")
+    if dropout_rates:
+        dropout_rate = trial.suggest_categorical("dropout_rate", dropout_rates)
+    else:
+        dropout_rate = trial.suggest_float("dropout_rate", 0.0, 0.15, step=0.05)
+
     params = {
         "variant": variant,
         "img_size": int(search.get("img_size", 256)),
@@ -69,7 +75,7 @@ def trial_config(base_config, trial):
         "num_layers": num_layers,
         "num_heads": num_heads,
         "mlp_dim": hidden_size * mlp_ratio,
-        "dropout_rate": trial.suggest_float("dropout_rate", 0.0, 0.15, step=0.05),
+        "dropout_rate": dropout_rate,
         "attention_dropout_rate": 0.0,
         "decoder_channels": decoder_channels,
         "n_skip": 3 if variant.startswith("R50") else 0,
@@ -81,10 +87,24 @@ def trial_config(base_config, trial):
 
     config.set("model.name", "transunet-r50" if variant.startswith("R50") else "transunet")
     config.set("model.params", params)
-    config.set("training.lr", trial.suggest_float("lr", 1e-4, 8e-4, log=True))
-    config.set("training.weight_decay", trial.suggest_float(
-        "weight_decay", 1e-6, 3e-3, log=True
+    config.set("training.lr", trial.suggest_float(
+        "lr",
+        float(search.get("min_lr", 1e-4)),
+        float(search.get("max_lr", 8e-4)),
+        log=True,
     ))
+    config.set("training.weight_decay", trial.suggest_float(
+        "weight_decay",
+        float(search.get("min_weight_decay", 1e-6)),
+        float(search.get("max_weight_decay", 3e-3)),
+        log=True,
+    ))
+    gradient_weights = search.get("gradient_loss_weights")
+    if gradient_weights:
+        config.set(
+            "training.loss.gradient_weight",
+            trial.suggest_categorical("gradient_loss_weight", gradient_weights),
+        )
     config.set("training.epochs", int(search.get("epochs_per_trial", 8)))
     config.set("training.early_stopping_patience", 0)
     config.set("training.postprocess_best", False)
@@ -151,6 +171,7 @@ def objective(base_config, trial):
     )
 
     started_at = time.perf_counter()
+    final_val_loss = float("inf")
     try:
         for epoch in range(start_epoch, epochs):
             train_one_epoch(
@@ -166,7 +187,7 @@ def objective(base_config, trial):
                 amp_dtype=amp_dtype,
                 grad_clip_norm=config.get("training.grad_clip_norm", 1.0),
             )
-            val_loss, _ = validate(
+            final_val_loss, _ = validate(
                 model,
                 val_loader,
                 val_criterion,
@@ -175,7 +196,9 @@ def objective(base_config, trial):
                 amp_dtype=amp_dtype,
             )
             scheduler.step()
-            best_val_loss = min(best_val_loss, val_loss)
+            best_val_loss = min(best_val_loss, final_val_loss)
+            trial.set_user_attr("best_validation_loss", best_val_loss)
+            trial.set_user_attr("final_validation_loss", final_val_loss)
             save_training_checkpoint(
                 checkpoint_path,
                 model,
@@ -250,6 +273,23 @@ def run_search(config):
         search.get("storage", os.path.join(output_dir, "study.db"))
     )
     storage = f"sqlite:///{storage_path.replace(os.sep, '/')}"
+    pruner_name = search.get("pruner", "hyperband").lower()
+    if pruner_name == "none":
+        pruner = optuna.pruners.NopPruner()
+    elif pruner_name == "median":
+        pruner = optuna.pruners.MedianPruner(
+            n_startup_trials=int(search.get("pruner_startup_trials", 5)),
+            n_warmup_steps=int(search.get("pruner_warmup_epochs", 4)),
+        )
+    elif pruner_name == "hyperband":
+        pruner = optuna.pruners.HyperbandPruner(
+            min_resource=int(search.get("pruner_warmup_epochs", 2)),
+            max_resource=int(search.get("epochs_per_trial", 8)),
+            reduction_factor=3,
+        )
+    else:
+        raise ValueError(f"Unsupported architecture_search.pruner: {pruner_name}")
+
     study = optuna.create_study(
         study_name=search.get("study_name", "transunet-warmup"),
         storage=storage,
@@ -259,17 +299,16 @@ def run_search(config):
             seed=config.get("training.seed", 42),
             multivariate=True,
         ),
-        pruner=optuna.pruners.HyperbandPruner(
-            min_resource=2,
-            max_resource=int(search.get("epochs_per_trial", 8)),
-            reduction_factor=3,
-        ),
+        pruner=pruner,
     )
-    study.optimize(
-        lambda trial: objective(config, trial),
-        n_trials=int(search.get("n_trials", 20)),
-        gc_after_trial=True,
-    )
+    target_trials = int(search.get("n_trials", 20))
+    remaining_trials = max(0, target_trials - len(study.trials))
+    if remaining_trials > 0:
+        study.optimize(
+            lambda trial: objective(config, trial),
+            n_trials=remaining_trials,
+            gc_after_trial=True,
+        )
     write_best_config(config, study)
     print("Best trial:", study.best_trial.params)
     return study

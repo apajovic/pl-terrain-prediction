@@ -1,0 +1,67 @@
+{
+  "data": {
+    "skip_preprocess": true,
+    "input_dir": "./data/v3/buildingMap_unwrap",
+    "target_dir": "./data/v3/gainMap_unwrap",
+    "num_angles": 896,
+    "num_radii": 896,
+    "base_name": ""
+  },
+  "wrap": true,
+  "model": {
+    "name": "transunet-r50",
+    "params": {}
+  },
+  "training": {
+    "batch_size": 8,
+    "seed": 42,
+    "device": "cuda",
+    "optimizer": "adamw",
+    "lr": 0.0003294,
+    "weight_decay": 0.00004465,
+    "scheduler": "warmup_cosine",
+    "warmup_epochs": 2,
+    "min_lr_ratio": 0.03,
+    "epochs": 12,
+    "val_split": 0.15,
+    "precision": "amp_fp16",
+    "grad_accum_steps": 1,
+    "grad_clip_norm": 1.0,
+    "allow_tf32": true,
+    "cudnn_benchmark": true,
+    "num_workers": 4,
+    "prefetch_factor": 2,
+    "loss": {
+      "l1_weight": 0.05,
+      "gradient_weight": 0.05
+    }
+  },
+  "architecture_search": {
+    "study_name": "transunet-r50-focused",
+    "n_trials": 18,
+    "epochs_per_trial": 12,
+    "max_samples": 1024,
+    "variants": ["R50-ViT-B_16"],
+    "hidden_sizes": [192, 256, 320],
+    "num_heads": [4, 8],
+    "min_layers": 8,
+    "max_layers": 12,
+    "layer_step": 2,
+    "mlp_ratios": [3, 4],
+    "decoder_profiles": ["small", "medium"],
+    "dropout_rates": [0.05, 0.1, 0.15],
+    "gradient_loss_weights": [0.02, 0.05, 0.1],
+    "min_lr": 0.0002,
+    "max_lr": 0.0005,
+    "min_weight_decay": 0.00001,
+    "max_weight_decay": 0.0002,
+    "parameter_cost_weight": 0.0,
+    "pruner": "none",
+    "output_dir": "./output/transunet-focused-search",
+    "storage": "./output/transunet-focused-search/study.db",
+    "best_config_out": "./output/transunet-focused-search/best_config.json",
+    "final_epochs": 180,
+    "final_model_out": "./output/transunet-focused/best.pth",
+    "final_checkpoint_path": "./output/transunet-focused/last.pt"
+  }
+}
