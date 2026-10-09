@@ -32,6 +32,24 @@ import numpy as np
 import time
 
 
+def configure_mlflow(config):
+    tracking_uri = config.get("mlflow.tracking_uri") or os.environ.get(
+        "MLFLOW_TRACKING_URI"
+    )
+    if not tracking_uri:
+        database_path = os.path.abspath(
+            config.get("mlflow.database_path", "./output/mlflow.db")
+        )
+        os.makedirs(os.path.dirname(database_path) or ".", exist_ok=True)
+        tracking_uri = f"sqlite:///{database_path.replace(os.sep, '/')}"
+
+    mlflow.set_tracking_uri(tracking_uri)
+    experiment_name = config.get("mlflow.experiment_name")
+    if experiment_name:
+        mlflow.set_experiment(experiment_name)
+    return tracking_uri
+
+
 class TerrainRegressionLoss(torch.nn.Module):
     def __init__(self, gradient_weight=0.0, l1_weight=0.0):
         super().__init__()
@@ -458,6 +476,8 @@ def main(config):
 
     # ── MLflow (rank 0 only) ─────────────────────────────────────────
     if is_main_process():
+        tracking_uri = configure_mlflow(config)
+        print(f"MLflow tracking URI: {tracking_uri}")
         mlflow.start_run(
             run_name=f"train-{config.get('model.name')}-{int(time.time())}",
             tags={"model": config.get("model.name"), "data": config.get("data.input_dir")},
