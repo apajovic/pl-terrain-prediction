@@ -70,6 +70,9 @@ def get_model(config):
         return _build_transunet(config, 'R50-ViT-B_16')
     elif model_name == 'transunet-b32':
         return _build_transunet(config, 'ViT-B_32')
+    elif model_name == 'polar-transunet':
+        from .polar_transunet import CompactPolarTransUNet
+        return CompactPolarTransUNet(config)
 
     elif model_name == 'tiny_vit':
         from .tiny_vit import TinyViT, tiny_vit_5m_256

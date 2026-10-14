@@ -1,0 +1,77 @@
+{
+  "data": {
+    "skip_preprocess": true,
+    "input_dir": "./data/v3/buildingMap_unwrap",
+    "target_dir": "./data/v3/gainMap_unwrap",
+    "cartesian_target_dir": "./data/v3/gainMap",
+    "cartesian_mask_dir": "./data/v3/buildingMap",
+    "num_angles": 896,
+    "num_radii": 896,
+    "base_name": ""
+  },
+  "wrap": true,
+  "model": {
+    "name": "polar-transunet",
+    "params": {}
+  },
+  "training": {
+    "batch_size": 8,
+    "seed": 42,
+    "device": "cuda",
+    "optimizer": "adamw",
+    "lr": 0.0004,
+    "weight_decay": 0.00005,
+    "scheduler": "warmup_cosine",
+    "warmup_epochs": 1,
+    "min_lr_ratio": 0.05,
+    "epochs": 8,
+    "val_split": 0.15,
+    "selection_metric": "cartesian_mse",
+    "precision": "amp_fp16",
+    "grad_accum_steps": 1,
+    "grad_clip_norm": 1.0,
+    "allow_tf32": true,
+    "cudnn_benchmark": true,
+    "num_workers": 4,
+    "prefetch_factor": 2,
+    "loss": {
+      "polar_weight": 1.0,
+      "radial_weight": 1.0,
+      "l1_weight": 0.02,
+      "gradient_weight": 0.02,
+      "cartesian_weight": 1.0
+    },
+    "distillation": {
+      "weight": 0.1,
+      "config": "./output/transunet-focused-search/best_config.json",
+      "checkpoint": "./output/transunet-focused/best.pth"
+    }
+  },
+  "architecture_search": {
+    "study_name": "polar-transunet-compact",
+    "n_trials": 12,
+    "epochs_per_trial": 8,
+    "max_samples": 1024,
+    "base_channels": [32, 40],
+    "hidden_sizes": [192, 224],
+    "num_layers": [6, 8],
+    "num_heads": [4],
+    "mlp_ratios": [2, 3],
+    "patch_sizes": [4, 8],
+    "decoder_profiles": ["compact", "balanced", "wide"],
+    "dropout_rates": [0.05, 0.1],
+    "radial_weights": [0.5, 1.0],
+    "cartesian_weights": [0.5, 1.0, 2.0],
+    "gradient_weights": [0.02, 0.05],
+    "min_lr": 0.0002,
+    "max_lr": 0.0008,
+    "min_weight_decay": 0.00001,
+    "max_weight_decay": 0.0003,
+    "output_dir": "./output/polar-transunet-search",
+    "storage": "./output/polar-transunet-search/study.db",
+    "best_config_out": "./output/polar-transunet-search/best_config.json",
+    "final_epochs": 180,
+    "final_model_out": "./output/polar-transunet/best.pth",
+    "final_checkpoint_path": "./output/polar-transunet/last.pt"
+  }
+}

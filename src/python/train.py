@@ -27,6 +27,7 @@ from preprocess import unwrap_img
 from postprocess import wrap_img
 from metrics import rmse_to_dB
 from models import get_model
+from polar_geometry import DifferentiablePolarToCartesian
 import numpy as np
 import time
 
@@ -50,25 +51,136 @@ def configure_mlflow(config):
 
 
 class TerrainRegressionLoss(torch.nn.Module):
-    def __init__(self, gradient_weight=0.0, l1_weight=0.0):
+    def __init__(
+        self,
+        gradient_weight=0.0,
+        l1_weight=0.0,
+        polar_weight=1.0,
+        radial_weight=0.0,
+        cartesian_weight=0.0,
+        distillation_weight=0.0,
+    ):
         super().__init__()
         self.gradient_weight = float(gradient_weight)
         self.l1_weight = float(l1_weight)
+        self.polar_weight = float(polar_weight)
+        self.radial_weight = float(radial_weight)
+        self.cartesian_weight = float(cartesian_weight)
+        self.distillation_weight = float(distillation_weight)
+        self.polar_to_cartesian = (
+            DifferentiablePolarToCartesian()
+            if self.cartesian_weight > 0
+            else None
+        )
 
-    def forward(self, outputs, targets):
-        loss = F.mse_loss(outputs, targets)
-        if self.l1_weight > 0:
+    @staticmethod
+    def _masked_mse(outputs, targets, mask):
+        mask = mask.to(dtype=outputs.dtype)
+        squared_error = (outputs - targets).square() * mask
+        return squared_error.sum() / mask.sum().clamp_min(1.0)
+
+    def _polar_mse(self, outputs, targets):
+        if self.radial_weight <= 0:
+            return F.mse_loss(outputs, targets)
+        height = outputs.shape[-2]
+        weights = torch.linspace(
+            0.5 / height,
+            1.0,
+            height,
+            device=outputs.device,
+            dtype=outputs.dtype,
+        )
+        weights = weights / weights.mean()
+        weights = weights.view(1, 1, height, 1)
+        radial_mse = ((outputs - targets).square() * weights).mean()
+        regular_mse = F.mse_loss(outputs, targets)
+        return (
+            self.radial_weight * radial_mse
+            + (1.0 - self.radial_weight) * regular_mse
+        )
+
+    def forward(
+        self,
+        outputs,
+        targets,
+        cartesian_targets=None,
+        cartesian_valid_mask=None,
+        teacher_outputs=None,
+    ):
+        loss = outputs.new_zeros(())
+        if self.polar_weight > 0:
+            loss = loss + self.polar_weight * self._polar_mse(outputs, targets)
+        if self.l1_weight > 0 and self.polar_weight > 0:
             loss = loss + self.l1_weight * F.l1_loss(outputs, targets)
-        if self.gradient_weight > 0:
+        if self.gradient_weight > 0 and self.polar_weight > 0:
             output_dx = outputs[..., :, 1:] - outputs[..., :, :-1]
             target_dx = targets[..., :, 1:] - targets[..., :, :-1]
+            output_seam = outputs[..., :, :1] - outputs[..., :, -1:]
+            target_seam = targets[..., :, :1] - targets[..., :, -1:]
             output_dy = outputs[..., 1:, :] - outputs[..., :-1, :]
             target_dy = targets[..., 1:, :] - targets[..., :-1, :]
-            gradient_loss = F.l1_loss(output_dx, target_dx) + F.l1_loss(
-                output_dy, target_dy
+            gradient_loss = (
+                F.l1_loss(output_dx, target_dx)
+                + F.l1_loss(output_seam, target_seam)
+                + F.l1_loss(output_dy, target_dy)
             )
             loss = loss + self.gradient_weight * gradient_loss
+        if self.cartesian_weight > 0:
+            if cartesian_targets is None or cartesian_valid_mask is None:
+                raise ValueError(
+                    "Cartesian targets and masks are required when cartesian_weight > 0"
+                )
+            wrapped_outputs = self.polar_to_cartesian(outputs)
+            valid_mask = (
+                cartesian_valid_mask
+                * self.polar_to_cartesian.circle_mask.to(
+                    device=outputs.device,
+                    dtype=outputs.dtype,
+                )
+            )
+            cartesian_loss = self._masked_mse(
+                wrapped_outputs,
+                cartesian_targets,
+                valid_mask,
+            )
+            loss = loss + self.cartesian_weight * cartesian_loss
+        if self.distillation_weight > 0:
+            if teacher_outputs is None:
+                raise ValueError(
+                    "Teacher outputs are required when distillation_weight > 0"
+                )
+            loss = loss + self.distillation_weight * F.mse_loss(
+                outputs, teacher_outputs
+            )
         return loss
+
+
+def unpack_batch(batch):
+    if len(batch) == 2:
+        inputs, targets = batch
+        return inputs, targets, None, None
+    if len(batch) == 4:
+        return batch
+    raise ValueError(f"Expected a 2- or 4-item batch, got {len(batch)}")
+
+
+def compute_loss(
+    criterion,
+    outputs,
+    targets,
+    cartesian_targets=None,
+    cartesian_valid_mask=None,
+    teacher_outputs=None,
+):
+    if isinstance(criterion, TerrainRegressionLoss):
+        return criterion(
+            outputs,
+            targets,
+            cartesian_targets,
+            cartesian_valid_mask,
+            teacher_outputs,
+        )
+    return criterion(outputs, targets)
 
 
 def build_optimizer(model, config):
@@ -256,6 +368,7 @@ def train_one_epoch(
     amp_enabled=False,
     amp_dtype=torch.float16,
     grad_clip_norm=0.0,
+    teacher_model=None,
 ):
     model.train()
     running_loss = 0.0
@@ -271,9 +384,13 @@ def train_one_epoch(
     use_no_sync = isinstance(model, torch.nn.parallel.DistributedDataParallel) and grad_accum_steps > 1
 
     optimizer.zero_grad(set_to_none=True)
-    for step_idx, (inputs, targets) in enumerate(loader):
+    for step_idx, batch in enumerate(loader):
+        inputs, targets, cartesian_targets, cartesian_valid_mask = unpack_batch(batch)
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
+        if cartesian_targets is not None:
+            cartesian_targets = cartesian_targets.to(device, non_blocking=True)
+            cartesian_valid_mask = cartesian_valid_mask.to(device, non_blocking=True)
 
         # Determine whether this is an accumulation step (skip allreduce) or sync step
         is_sync_step = (step_idx + 1) % grad_accum_steps == 0 or (step_idx + 1) == len(loader)
@@ -286,7 +403,18 @@ def train_one_epoch(
         with ctx:
             with autocast_context(device, amp_enabled, amp_dtype):
                 outputs = model(inputs)
-                loss = criterion(outputs, targets)
+                teacher_outputs = None
+                if teacher_model is not None:
+                    with torch.no_grad():
+                        teacher_outputs = teacher_model(inputs)
+                loss = compute_loss(
+                    criterion,
+                    outputs,
+                    targets,
+                    cartesian_targets,
+                    cartesian_valid_mask,
+                    teacher_outputs,
+                )
                 scaled_loss = loss / grad_accum_steps
             if scaler is not None and scaler.is_enabled():
                 scaler.scale(scaled_loss).backward()
@@ -331,12 +459,26 @@ def validate(
     val_loss = 0.0
     preds = []
     with torch.no_grad():
-        for inputs, targets in loader:
+        for batch in loader:
+            inputs, targets, cartesian_targets, cartesian_valid_mask = unpack_batch(
+                batch
+            )
             inputs = inputs.to(device, non_blocking=True)
             targets = targets.to(device, non_blocking=True)
+            if cartesian_targets is not None:
+                cartesian_targets = cartesian_targets.to(device, non_blocking=True)
+                cartesian_valid_mask = cartesian_valid_mask.to(
+                    device, non_blocking=True
+                )
             with autocast_context(device, amp_enabled, amp_dtype):
                 outputs = model(inputs)
-                val_loss += criterion(outputs, targets).item()
+                val_loss += compute_loss(
+                    criterion,
+                    outputs,
+                    targets,
+                    cartesian_targets,
+                    cartesian_valid_mask,
+                ).item()
             if collect_predictions:
                 preds.append(outputs.detach().cpu())
 
@@ -400,6 +542,28 @@ def main(config):
 
     # ── Model ────────────────────────────────────────────────────────
     model = get_model(config).to(device)
+    distillation_weight = float(
+        config.get("training.distillation.weight", 0.0)
+    )
+    teacher_model = None
+    if distillation_weight > 0:
+        teacher_config_path = config.get("training.distillation.config")
+        teacher_checkpoint_path = config.get("training.distillation.checkpoint")
+        if not teacher_config_path or not teacher_checkpoint_path:
+            raise ValueError(
+                "Distillation requires training.distillation.config and checkpoint"
+            )
+        teacher_config = get_config(teacher_config_path)
+        teacher_model = get_model(teacher_config).to(device)
+        load_model_state(
+            teacher_model,
+            torch.load(teacher_checkpoint_path, map_location=device),
+        )
+        teacher_model.eval()
+        for parameter in teacher_model.parameters():
+            parameter.requires_grad_(False)
+        if is_main_process():
+            print(f"Loaded distillation teacher from {teacher_checkpoint_path}")
 
     if is_distributed_training():
         if is_main_process():
@@ -424,8 +588,18 @@ def main(config):
     train_criterion = TerrainRegressionLoss(
         gradient_weight=config.get("training.loss.gradient_weight", 0.0),
         l1_weight=config.get("training.loss.l1_weight", 0.0),
+        polar_weight=config.get("training.loss.polar_weight", 1.0),
+        radial_weight=config.get("training.loss.radial_weight", 0.0),
+        cartesian_weight=config.get("training.loss.cartesian_weight", 0.0),
+        distillation_weight=distillation_weight,
     )
-    val_criterion = torch.nn.MSELoss()
+    if config.get("training.selection_metric", "polar_mse") == "cartesian_mse":
+        val_criterion = TerrainRegressionLoss(
+            polar_weight=0.0,
+            cartesian_weight=1.0,
+        )
+    else:
+        val_criterion = torch.nn.MSELoss()
     optimizer = build_optimizer(model, config)
     scheduler = build_scheduler(optimizer, config, num_epochs)
 
@@ -477,6 +651,10 @@ def main(config):
             "num_layers": config.get("model.params.num_layers", 0),
             "num_heads": config.get("model.params.num_heads", 0),
             "precision": precision,
+            "polar_weight": config.get("training.loss.polar_weight", 1.0),
+            "radial_weight": config.get("training.loss.radial_weight", 0.0),
+            "cartesian_weight": config.get("training.loss.cartesian_weight", 0.0),
+            "distillation_weight": distillation_weight,
             "num_gpus": get_world_size(),
         })
 
@@ -505,6 +683,7 @@ def main(config):
             epoch=epoch, grad_accum_steps=grad_accum_steps,
             scaler=scaler, amp_enabled=amp_enabled, amp_dtype=amp_dtype,
             grad_clip_norm=grad_clip_norm,
+            teacher_model=teacher_model,
         )
         val_loss, _ = validate(
             model,

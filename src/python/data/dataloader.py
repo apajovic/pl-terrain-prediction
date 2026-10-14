@@ -82,7 +82,14 @@ BASIC_TRANSFORM = transforms.Compose([
 
 
 class ImageToImageDataset(Dataset):
-    def __init__(self, input_dirs, target_dir, transform=None):
+    def __init__(
+        self,
+        input_dirs,
+        target_dir,
+        transform=None,
+        cartesian_target_dir=None,
+        cartesian_mask_dir=None,
+    ):
         """
         Args:
             input_dirs: List of input directories (one per channel) or single directory string
@@ -97,6 +104,8 @@ class ImageToImageDataset(Dataset):
         self.target_dir = target_dir
         self.transform = transform
         self.num_channels = len(input_dirs)
+        self.cartesian_target_dir = cartesian_target_dir
+        self.cartesian_mask_dir = cartesian_mask_dir
 
         # Load filenames from first directory as reference
         self.input_filenames = sorted([
@@ -118,6 +127,16 @@ class ImageToImageDataset(Dataset):
 
     def __len__(self):
         return len(self.input_filenames)
+
+    @staticmethod
+    def _cartesian_filename(filename):
+        return filename.replace('_unwrap.png', '.png')
+
+    @staticmethod
+    def _load_resized_tensor(path, size=(256, 256)):
+        image = Image.open(path).convert('L')
+        tensor = transforms.ToTensor()(image)
+        return transforms.Resize(size, antialias=True)(tensor).type(torch.float32)
 
     def __getitem__(self, idx):
         filename = self.input_filenames[idx]
@@ -168,6 +187,32 @@ class ImageToImageDataset(Dataset):
         else:
             target_img = transforms.ToTensor()(target_img).type(torch.float32)  # Ensure float32 for model output
         # print("target image:", target_path)
+        if self.cartesian_target_dir:
+            cartesian_filename = self._cartesian_filename(filename)
+            cartesian_target_path = os.path.join(
+                self.cartesian_target_dir, cartesian_filename
+            )
+            if not os.path.exists(cartesian_target_path):
+                raise FileNotFoundError(
+                    f"Cartesian target not found: {cartesian_target_path}"
+                )
+            cartesian_target = self._load_resized_tensor(cartesian_target_path)
+
+            if self.cartesian_mask_dir:
+                cartesian_mask_path = os.path.join(
+                    self.cartesian_mask_dir, cartesian_filename
+                )
+                if not os.path.exists(cartesian_mask_path):
+                    raise FileNotFoundError(
+                        f"Cartesian mask not found: {cartesian_mask_path}"
+                    )
+                building_mask = self._load_resized_tensor(cartesian_mask_path)
+                cartesian_valid_mask = (building_mask <= 0).type(torch.float32)
+            else:
+                cartesian_valid_mask = torch.ones_like(cartesian_target)
+
+            return input_img, target_img, cartesian_target, cartesian_valid_mask
+
         return input_img, target_img
 
 
@@ -186,7 +231,18 @@ def get_dataloaders(config, val_split=None, transform=BASIC_TRANSFORM, use_ddp=F
         input_dirs = config.get('data.input_dir')
 
     target_dir = config.get('data.target_dir')
-    dataset = ImageToImageDataset(input_dirs, target_dir, transform=transform)
+    cartesian_weight = float(config.get('training.loss.cartesian_weight', 0.0))
+    dataset = ImageToImageDataset(
+        input_dirs,
+        target_dir,
+        transform=transform,
+        cartesian_target_dir=(
+            config.get('data.cartesian_target_dir') if cartesian_weight > 0 else None
+        ),
+        cartesian_mask_dir=(
+            config.get('data.cartesian_mask_dir') if cartesian_weight > 0 else None
+        ),
+    )
     seed = config.get('training.seed', 42)
     max_samples = config.get('data.max_samples')
     if max_samples is not None and int(max_samples) < len(dataset):
