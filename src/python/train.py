@@ -27,7 +27,6 @@ from preprocess import unwrap_img
 from postprocess import wrap_img
 from metrics import rmse_to_dB
 from models import get_model
-import tqdm
 import numpy as np
 import time
 
@@ -265,14 +264,6 @@ def train_one_epoch(
     if hasattr(loader, "sampler") and hasattr(loader.sampler, "set_epoch"):
         loader.sampler.set_epoch(epoch)
 
-    # Only show progress bar on main process
-    if is_main_process():
-        progress_bar = tqdm.tqdm(
-            loader, desc="Training", total=len(loader), leave=False, dynamic_ncols=True
-        )
-    else:
-        progress_bar = loader
-
     # Context manager to skip gradient sync during accumulation steps.
     # When using DDP, backward() triggers an all-reduce by default.
     # model.no_sync() suppresses that so we only sync on the final micro-step.
@@ -280,7 +271,7 @@ def train_one_epoch(
     use_no_sync = isinstance(model, torch.nn.parallel.DistributedDataParallel) and grad_accum_steps > 1
 
     optimizer.zero_grad(set_to_none=True)
-    for step_idx, (inputs, targets) in enumerate(progress_bar):
+    for step_idx, (inputs, targets) in enumerate(loader):
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
 
@@ -316,12 +307,6 @@ def train_one_epoch(
                     torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)
                 optimizer.step()
             optimizer.zero_grad(set_to_none=True)
-
-        if is_main_process():
-            progress_bar.set_postfix(loss=loss.item())
-
-    if is_main_process():
-        progress_bar.close()
 
     # Synchronize loss across all processes (scalar only)
     avg_loss = running_loss / len(loader)
