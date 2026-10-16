@@ -73,6 +73,9 @@ def get_model(config):
     elif model_name == 'polar-transunet':
         from .polar_transunet import CompactPolarTransUNet
         return CompactPolarTransUNet(config)
+    elif model_name == 'polar-mamba':
+        from .polar_mamba import PolarAxialMambaUNet
+        return PolarAxialMambaUNet(config)
 
     elif model_name == 'tiny_vit':
         from .tiny_vit import TinyViT, tiny_vit_5m_256

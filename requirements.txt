@@ -6,7 +6,7 @@ scikit-image
 scipy
 pyyaml
 pillow
-opencv-python
+opencv-python-headless
 optuna
 azureml-core
 mlflow

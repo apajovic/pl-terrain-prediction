@@ -60,6 +60,18 @@ epoch checkpoint to `training.checkpoint_path`. Re-running the same command
 restores the model, optimizer, scheduler, AMP scaler, epoch, and best validation
 loss. Use `--from_scratch` only when an intentional restart is required.
 
+To train the geometry-aware axial Polar Mamba, install Linux CUDA wheels for
+the versions in `requirements-mamba.txt` that match the active Python, PyTorch,
+CUDA, and C++ ABI, then run:
+```bash
+python src/python/train.py --config configs/polar-mamba-final.json
+```
+
+Polar Mamba processes angular rings with wrapped bidirectional scans and radial
+rays with non-periodic bidirectional scans. It uses the same radial, periodic
+gradient, differentiable Cartesian, masked, and distillation losses as the
+compact Polar TransUNet.
+
 Before the full run, use the resumable low-cost architecture warm-up:
 ```bash
 python src/python/tune_transunet.py --config configs/transunet-warmup.json
@@ -110,4 +122,3 @@ All settings are managed in `default_config.json` using subkeys for logical grou
 ## Extending
 - Add new models in `src/python/models/` and update `get_model` in `models/__init__.py`.
 - Add new preprocessing or postprocessing steps as needed.
-

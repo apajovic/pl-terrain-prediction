@@ -1,0 +1,71 @@
+{
+  "data": {
+    "skip_preprocess": true,
+    "input_dir": "./data/v3/buildingMap_unwrap",
+    "target_dir": "./data/v3/gainMap_unwrap",
+    "cartesian_target_dir": "./data/v3/gainMap",
+    "cartesian_mask_dir": "./data/v3/buildingMap",
+    "num_angles": 896,
+    "num_radii": 896,
+    "base_name": "",
+    "max_samples": null
+  },
+  "wrap": true,
+  "model": {
+    "name": "polar-transunet",
+    "params": {
+      "input_channels": 1,
+      "base_channels": 40,
+      "hidden_size": 224,
+      "num_layers": 8,
+      "num_heads": 4,
+      "mlp_dim": 672,
+      "patch_size": 8,
+      "dropout_rate": 0.1,
+      "decoder_channels": [
+        192,
+        96,
+        48,
+        24
+      ],
+      "gradient_checkpointing": false
+    }
+  },
+  "training": {
+    "batch_size": 32,
+    "seed": 42,
+    "device": "cuda",
+    "optimizer": "adamw",
+    "lr": 0.00078940189960105,
+    "weight_decay": 2.627549536512387e-05,
+    "scheduler": "warmup_cosine",
+    "warmup_epochs": 1,
+    "min_lr_ratio": 0.05,
+    "epochs": 180,
+    "val_split": 0.15,
+    "selection_metric": "cartesian_mse",
+    "precision": "amp_fp16",
+    "grad_accum_steps": 1,
+    "grad_clip_norm": 1.0,
+    "allow_tf32": true,
+    "cudnn_benchmark": true,
+    "num_workers": 8,
+    "prefetch_factor": 2,
+    "loss": {
+      "polar_weight": 1.0,
+      "radial_weight": 0.5,
+      "l1_weight": 0.02,
+      "gradient_weight": 0.05,
+      "cartesian_weight": 0.5
+    },
+    "distillation": {
+      "weight": 0.1,
+      "config": "./output/transunet-focused-search/best_config.json",
+      "checkpoint": "./output/transunet-focused/best.pth"
+    },
+    "from_scratch": false,
+    "postprocess_best": false,
+    "model_out": "./output/polar-transunet/best.pth",
+    "checkpoint_path": "./output/polar-transunet/last.pt"
+  }
+}
