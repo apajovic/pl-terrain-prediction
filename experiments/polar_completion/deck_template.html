@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Learning to extend radio coverage beyond a known center</title>
+<style>
+:root{--ink:#193449;--muted:#607487;--teal:#087f8c;--gold:#e4ac39;--paper:#f6f8fb;--scale:1}
+*{box-sizing:border-box}body{margin:0;background:#172b3b;color:var(--ink);font-family:"Segoe UI",Arial,sans-serif;overflow:hidden}
+.slide{width:1600px;height:1000px;padding:38px 62px 38px;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(var(--scale));background:var(--paper);overflow:hidden;display:none;transform-origin:center}
+.slide.active{display:block}.slide:before{content:"";position:absolute;left:0;top:0;width:100%;height:7px;background:linear-gradient(90deg,#087f8c 0 64%,#e4ac39 64%)}
+.kicker{text-transform:uppercase;letter-spacing:2.2px;font-size:15px;font-weight:700;color:var(--teal);margin:0 0 12px}.slide h1{font-size:42px;line-height:1.13;letter-spacing:-1.1px;font-weight:650;margin:0 0 14px;max-width:1390px}.subtitle{font-size:21px;color:var(--muted);line-height:1.4;margin:0 0 25px}.slide h2{font-size:24px;line-height:1.25;font-weight:650;margin:0 0 15px}.slide p{line-height:1.45}
+.footer{position:absolute;bottom:20px;left:62px;right:62px;display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+.architecture{display:grid;grid-template-columns:920px 1fr;gap:26px;margin-top:24px}.card{background:white;border:1px solid #dfe6ee;border-radius:16px;padding:24px}.network-diagram{width:100%;height:504px}.architecture-aside{display:flex;flex-direction:column;gap:16px}.fact{border-left:4px solid var(--teal);padding-left:17px}.fact strong{display:block;font-size:22px;margin-bottom:5px}.fact p{margin:0;font-size:18px;color:var(--muted)}.input-channels{font-size:18px;line-height:1.6;margin:0;color:var(--muted)}.formula{font-size:22px;color:var(--teal);font-weight:600;background:#edf7f6;border-radius:10px;padding:15px 20px;margin-top:20px}.caution{background:#fff5df;border:1px solid #f0d99f;border-radius:12px;padding:16px 21px;font-size:18px;margin-top:20px}.caution strong{color:#8e5c00}
+.results-layout{display:grid;grid-template-columns:740px 1fr;gap:24px;margin-top:15px}.stat-row{display:flex;gap:12px;margin-bottom:16px}.stat{flex:1;background:#e8f4f3;border:1px solid #bcded9;border-radius:12px;padding:15px 18px}.stat.alt{background:#fef5e5;border-color:#ecd6ac}.stat strong{font-size:45px;font-weight:650;letter-spacing:-1px;display:block}.stat span{font-size:16px;color:var(--muted)}.stat strong small{font-size:21px;font-weight:500;letter-spacing:0}.table-card{padding:10px 22px 18px}table{width:100%;border-collapse:collapse;font-size:19px}th,td{text-align:right;padding:13px 10px;border-bottom:1px solid #e1e8ef}th:first-child{text-align:left}thead th{font-size:15px;color:var(--muted);font-weight:600}tbody tr:first-child{color:var(--teal);font-weight:700}tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}.takeaway{font-size:19px;margin:17px 0 0;padding-left:16px;border-left:4px solid var(--gold)}.chart-card{padding:14px 22px}.chart-card svg{display:block;width:100%}.chart-caption{font-size:15px;color:var(--muted);margin:0 0 2px 45px}.setup{margin-top:17px;padding:20px 24px}.setup dl{display:grid;grid-template-columns:120px 1fr;gap:10px 15px;margin:0;font-size:17px}.setup dt{font-weight:650}.setup dd{margin:0;color:var(--muted)}.protocol{margin-top:17px;font-size:17px;line-height:1.5;color:var(--muted)}.chips{display:flex;gap:9px;flex-wrap:wrap;margin:15px 0 0}.chip{padding:7px 12px;border:1px solid #d3dee7;border-radius:20px;font-size:15px;background:white}
+.examples-slide h1{font-size:36px;margin-bottom:8px}.examples-slide .subtitle{font-size:18px;margin-bottom:12px}.case-head,.case-row{display:grid;grid-template-columns:230px repeat(5,1fr);column-gap:12px;align-items:center}.case-head{height:30px;font-size:16px;font-weight:650;text-align:center}.case-head span:first-child{text-align:left}.case-row{height:132px;border-top:1px solid #dbe4ec}.case-label{display:flex;flex-direction:column;gap:4px}.percentile{color:var(--teal);font-size:14px;font-weight:600;letter-spacing:.3px}.case-label strong{font-size:28px;line-height:1.1}.case-label small{font-size:15px;font-weight:500}.filename{font-size:13px;color:var(--muted);overflow-wrap:anywhere}.tile{background:none;border:0;border-radius:5px;padding:0;cursor:zoom-in;justify-self:center;line-height:0}.tile img{display:block;width:122px;height:122px;border-radius:4px;box-shadow:0 0 0 1px #dce3eb}.tile:focus-visible{outline:3px solid var(--teal);outline-offset:3px}.tile:hover img{box-shadow:0 0 0 3px var(--gold)}.legends{display:flex;gap:30px;align-items:center;padding-top:12px;margin-top:0;border-top:1px solid #dbe4ec;font-size:14px}.color-key{width:260px;flex-shrink:0}.gradient{height:11px;border-radius:4px;margin:5px 0}.gain-gradient{background:linear-gradient(90deg,#440154,#3b528b,#21918c,#5ec962,#fde725)}.error-gradient{background:linear-gradient(90deg,#fff7ec,#fee8c8,#fdbb84,#e34a33,#7f0000)}.key-ends{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}.legend-note{flex:1;line-height:1.5;color:var(--muted)}.ring-key{display:inline-block;width:25px;border-top:3px dashed #e4ac39;vertical-align:middle;margin-right:6px}.zoom-note{font-size:12px;margin-top:4px;color:var(--muted)}
+nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:center;background:#142b3cdb;color:white;border:1px solid #577080;border-radius:28px;padding:5px 11px;z-index:10;font-size:13px}nav button{background:transparent;color:inherit;border:0;cursor:pointer;font-size:20px;width:32px;height:26px;border-radius:20px}nav button:hover{background:#395466}nav button:disabled{opacity:.3;cursor:default}.keyboard-hint{position:fixed;bottom:15px;left:18px;color:#c5d5e0;font-size:12px;z-index:10}dialog{border:1px solid #c6d6df;border-radius:15px;max-width:90vw;max-height:94vh;padding:20px;color:var(--ink);box-shadow:0 18px 80px #0005}dialog::backdrop{background:#0b1c2edb}dialog img{display:block;width:min(660px,74vh);height:auto;image-rendering:pixelated;margin:auto}dialog p{max-width:700px;font-size:16px;line-height:1.5;margin:12px 0 0}dialog button{float:right;border:0;background:#edf2f6;border-radius:6px;padding:7px 13px;color:var(--ink);cursor:pointer;margin-bottom:10px}
+.network-diagram{height:430px}
+.chart-card svg{height:185px}
+.setup{padding:18px 22px}
+.setup h2{font-size:22px;margin-bottom:12px}
+.setup dl{font-size:16px;gap:8px 15px}
+.table-card th,.table-card td{padding:11px 8px}
+.stat strong{font-size:40px}
+.takeaway{font-size:18px}
+.protocol{font-size:16px;line-height:1.4;margin-top:14px}
+.keyboard-hint{display:none}
+@media print{body{background:white;overflow:visible}.slide,.slide.active{display:block;position:relative;left:0;top:0;transform:none;width:1600px;height:1000px;break-after:page;page-break-after:always}.slide:last-of-type{break-after:auto;page-break-after:auto}nav,.keyboard-hint,dialog{display:none!important}@page{size:1600px 1000px;margin:0}}
+</style>
+</head>
+<body>
+<section class="slide active" id="slide-1" aria-labelledby="architecture-title">
+<p class="kicker">01 / A network for outward completion</p>
+<h1 id="architecture-title">A polar network learns how propagation continues beyond the known center</h1>
+<p class="subtitle">Terrain is available everywhere. Signal gain is supplied only inside a central disk; the network predicts the surrounding annulus.</p>
+<div class="architecture">
+<div class="card">
+<svg class="network-diagram" viewBox="0 0 870 500" role="img" aria-label="Eight-channel polar input passes through a 32/64/128-channel encoder, an outward radial GRU with 128 hidden features, and a skip decoder. The known center is copied unchanged.">
+<defs><marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#728a9d"/></marker></defs>
+<g font-family="Segoe UI,Arial,sans-serif" text-anchor="middle">
+<rect x="18" y="18" width="230" height="84" rx="12" fill="#e9f4f3" stroke="#b4d7d2"/>
+<text x="133" y="49" font-size="21" font-weight="650" fill="#193449">Eight polar channels</text><text x="133" y="77" font-size="16" fill="#607487">65 radial samples × 256 angles</text>
+<rect x="320" y="18" width="230" height="84" rx="12" fill="#eaf0f9" stroke="#c2d2e8"/>
+<text x="435" y="49" font-size="21" font-weight="650" fill="#193449">Polar encoder</text><text x="435" y="77" font-size="16" fill="#607487">32 → 64 → 128 channels</text>
+<rect x="622" y="18" width="230" height="84" rx="12" fill="#e9f4f3" stroke="#b4d7d2"/>
+<text x="737" y="49" font-size="21" font-weight="650" fill="#193449">Shared radial GRU</text><text x="737" y="77" font-size="16" fill="#607487">128 hidden features per ray</text>
+<rect x="320" y="186" width="230" height="84" rx="12" fill="#eaf0f9" stroke="#c2d2e8"/>
+<text x="435" y="218" font-size="21" font-weight="650" fill="#193449">Skip decoder + head</text><text x="435" y="245" font-size="16" fill="#607487">Upsample and predict outer gain</text>
+<rect x="18" y="186" width="230" height="84" rx="12" fill="#fff4de" stroke="#e9c985"/>
+<text x="133" y="218" font-size="21" font-weight="650" fill="#193449">Compose the output</text><text x="133" y="245" font-size="16" fill="#607487">Copy the known center exactly</text>
+<rect x="621" y="151" width="232" height="154" rx="12" fill="#f2f7f9" stroke="#cfdee8"/>
+<text x="737" y="177" font-size="17" font-weight="650" fill="#193449">Context flows outward</text>
+<g stroke="#087f8c" stroke-width="6" fill="none" marker-end="url(#arrow)"><path d="M655 208H805"/><path d="M655 235H805"/><path d="M655 262H805"/></g>
+<rect x="18" y="342" width="834" height="132" rx="12" fill="#f5f8fb" stroke="#d5e1ea"/>
+<text x="435" y="376" font-size="21" font-weight="650" fill="#193449">The same weights process a longer radial sequence at test time</text>
+<text x="435" y="410" font-size="19" fill="#087f8c">Train: 64 → 128 Cartesian crop · 65 × 256 polar grid</text>
+<text x="435" y="444" font-size="19" fill="#9d6a11">Transfer: 128 → 256 Cartesian crop · 129 × 256 polar grid</text>
+</g>
+<g fill="none" stroke="#728a9d" stroke-width="2" marker-end="url(#arrow)"><path d="M248 60H313"/><path d="M550 60H615"/><path d="M737 102V127H585V228H557"/><path d="M320 228H255"/></g>
+<path d="M435 102V180" fill="none" stroke="#9caabb" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#arrow)"/><text x="448" y="146" font-size="15" fill="#607487">2 skip levels</text>
+</svg>
+<div class="formula">Output = known mask × supplied gain + unknown mask × network output</div>
+</div>
+<aside class="architecture-aside">
+<div class="card"><h2>Position and missingness are explicit</h2><p class="input-channels">Terrain · inner gain · known mask · radius · signed distance past the boundary · sin(angle) · cos(angle) · terrain support.</p></div>
+<div class="card fact"><strong>@@PARAMETERS@@ parameters</strong><p>A compact model trained from scratch, not a modification of the existing path-loss predictor.</p></div>
+<div class="card fact"><strong>Angles stay connected</strong><p>Convolutions wrap in angle, not radius. Neighboring rays mix information; this is not a set of independent propagation paths.</p></div>
+</aside>
+</div>
+<div class="caution"><strong>What this run tests:</strong> completion from a <b>true inner gain map</b>. Coordinates use fixed canonical-pixel spacing; no physical-meter calibration or 1024×1024 deployment is established here.</div>
+<footer class="footer"><span>Polar completion experiment · architecture and actual input contract</span><span>1 / 3</span></footer>
+</section>
+
+<section class="slide" id="slide-2" aria-labelledby="training-title">
+<p class="kicker">02 / Convergence and held-out results</p>
+<h1 id="training-title">Training converged, and the extension rule transferred with a clear accuracy penalty</h1>
+<p class="subtitle">One validation-selected checkpoint was frozen for both tests. The larger-radius task was never used to choose the checkpoint.</p>
+<div class="results-layout">
+<div>
+<div class="stat-row"><div class="stat"><span>Held-out 64 → 128</span><strong>@@IN_SCALE@@ <small>dB</small></strong></div><div class="stat alt"><span>Frozen transfer 128 → 256</span><strong>@@TRANSFER@@ <small>dB</small></strong></div></div>
+<div class="card table-card"><table><thead><tr><th scope="col">Outdoor-annulus RMSE</th><th scope="col">64 → 128<br>dB</th><th scope="col">128 → 256<br>dB</th></tr></thead><tbody>@@METRIC_ROWS@@</tbody></table></div>
+<p class="takeaway"><b>@@IMPROVEMENT@@% lower transfer RMSE</b> than boundary continuation, but substantially worse than same-scale prediction. This is partial transfer, not scale invariance.</p>
+<div class="card setup"><h2>How the experiment was controlled</h2><dl>
+<dt>Data split</dt><dd>@@TRAIN_IMAGES@@ train / @@VAL_IMAGES@@ validation / @@SAMPLES@@ test images; grouped by terrain ID.</dd>
+<dt>Optimization</dt><dd>AdamW, LR @@LR@@, batch @@BATCH@@, FP16, seed @@SEED@@; weight decay 1e-4; clip norm 1.</dd>
+<dt>Stopping</dt><dd>3 warmup epochs; halve LR after 5 plateau epochs; stop after 20 stale epochs, minimum 30.</dd>
+<dt>Objective</dt><dd>Annulus smooth-L1 (β = 0.02) + 0.5 × Cartesian MSE + 0.05 × gradient L1.</dd>
+</dl></div>
+</div>
+<div>
+<div class="card chart-card">@@VALIDATION_CHART@@<p class="chart-caption">Gold marker: selected checkpoint at epoch @@BEST_EPOCH@@.</p></div>
+<div class="card chart-card" style="margin-top:14px">@@TRAIN_CHART@@</div>
+<div class="chips"><span class="chip">@@EPOCHS@@ completed epochs</span><span class="chip">Best epoch @@BEST_EPOCH@@</span><span class="chip">~@@MINUTES@@ min</span><span class="chip">@@PARAMETERS@@ parameters</span></div>
+<p class="protocol"><b>Scoring:</b> pool squared error over valid outdoor annulus pixels, then take the square root. Buildings, the copied center, and pixels outside the circular support are excluded. Both tests contain @@SAMPLES@@ held-out images.</p>
+<p class="protocol"><b>dB conversion:</b> RMSE<sub>dB</sub> = 87 × RMSE<sub>normalized</sub>, exactly as in <code>src\python\metrics.py</code>. No clipping is applied to numerical scores.</p>
+</div>
+</div>
+<footer class="footer"><span>Oracle inner conditioning · same frozen checkpoint for both tasks · SHA-256 @@CHECKPOINT@@…</span><span>2 / 3</span></footer>
+</section>
+
+<section class="slide examples-slide" id="slide-3" aria-labelledby="examples-title">
+<p class="kicker">03 / Five held-out examples of 128 → 256 transfer</p>
+<h1 id="examples-title">Five terrains show what the model can extend—and where its predictions break down</h1>
+<p class="subtitle">Examples span per-image error percentiles on the full held-out set, with no terrain repeated. Gold ring: the supplied inner disk; everything outside it must be predicted.</p>
+<div class="case-head"><span>Outdoor-annulus error</span><span>Terrain (all known)</span><span>Known center only</span><span>Ground truth</span><span>Completed map</span><span>Absolute error</span></div>
+<div class="case-list">@@CASES@@</div>
+<div class="legends">
+<div class="color-key"><b>Encoded gain · ground truth and prediction</b><div class="gradient gain-gradient"></div><div class="key-ends"><span>−162 dB</span><span>−75 dB</span></div></div>
+<div class="color-key"><b>Absolute error · unknown annulus only</b><div class="gradient error-gradient"></div><div class="key-ends"><span>0 dB</span><span>≥30 dB</span></div></div>
+<div class="legend-note"><span class="ring-key"></span>Known boundary · dark: buildings · gray: unscored · hatching: missing signal.<br>Shared fixed scales; colors saturate for display only. Metrics use unclipped predictions.<div class="zoom-note">Click any image to inspect it at a larger size. Example RMSE is per-image, not the aggregate test RMSE.</div></div>
+</div>
+<footer class="footer"><span>Target ranks: p10 / p30 / p50 / p70 / p90 · true inner gain supplied · no square-corner or 1024 claim</span><span>3 / 3</span></footer>
+</section>
+
+<nav aria-label="Slide navigation"><button id="previous" type="button" title="Previous slide" aria-label="Previous slide">‹</button><span id="counter" aria-live="polite">1 / 3</span><button id="next" type="button" title="Next slide" aria-label="Next slide">›</button></nav>
+<div class="keyboard-hint">← → navigate · F fullscreen · click images to enlarge</div>
+<dialog id="image-dialog" aria-labelledby="image-caption"><button id="close-dialog" type="button">Close ✕</button><img id="large-image" alt=""><p id="image-caption"></p></dialog>
+<script id="example-metadata" type="application/json">@@CASE_MANIFEST@@</script>
+<script>
+(() => {
+  const slides = [...document.querySelectorAll('section.slide')];
+  const previous = document.getElementById('previous');
+  const next = document.getElementById('next');
+  const dialog = document.getElementById('image-dialog');
+  let active = 0;
+  function resize() {
+    document.documentElement.style.setProperty('--scale', Math.min(innerWidth / 1600, innerHeight / 1000));
+  }
+  function show(index) {
+    active = Math.max(0, Math.min(slides.length - 1, index));
+    slides.forEach((slide, i) => { slide.classList.toggle('active', i === active); slide.setAttribute('aria-hidden', String(i !== active)); });
+    document.getElementById('counter').textContent = `${active + 1} / ${slides.length}`;
+    document.body.dataset.activeSlide = String(active + 1);
+    previous.disabled = active === 0;
+    next.disabled = active === slides.length - 1;
+    history.replaceState(null, '', '#' + (active + 1));
+  }
+  previous.addEventListener('click', () => show(active - 1));
+  next.addEventListener('click', () => show(active + 1));
+  addEventListener('resize', resize);
+  addEventListener('hashchange', () => show((Number(location.hash.slice(1)) || 1) - 1));
+  addEventListener('keydown', event => {
+    if (dialog.open) return;
+    if (['ArrowRight', 'PageDown', ' '].includes(event.key)) { event.preventDefault(); show(active + 1); }
+    if (['ArrowLeft', 'PageUp'].includes(event.key)) { event.preventDefault(); show(active - 1); }
+    if (event.key === 'Home') show(0);
+    if (event.key === 'End') show(slides.length - 1);
+    if (event.key.toLowerCase() === 'f') {
+      const request = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+      request.catch(error => { console.error('Fullscreen request failed', error); });
+    }
+  });
+  document.querySelectorAll('.tile').forEach(button => button.addEventListener('click', () => {
+    const source = button.querySelector('img');
+    const image = document.getElementById('large-image');
+    image.src = source.src;
+    image.alt = source.alt;
+    document.getElementById('image-caption').textContent = button.dataset.caption;
+    dialog.showModal();
+  }));
+  document.getElementById('close-dialog').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+  resize();
+  show((Number(location.hash.slice(1)) || 1) - 1);
+})();
+</script>
+</body>
+</html>

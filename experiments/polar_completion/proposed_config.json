@@ -1,0 +1,59 @@
+{
+  "data": {
+    "terrain_dir": "data\\v3\\buildingMap",
+    "target_dir": "data\\v3\\gainMap",
+    "transmitter_dir": "data\\v3\\antenaPosition",
+    "canonical_side": 256,
+    "angles": 256,
+    "coordinate_units": "canonical_pixels",
+    "pixel_spacing": 1.0,
+    "distance_scale": 128.0,
+    "conditioning": "oracle",
+    "prediction_dir": null,
+    "transfer_prediction_dir": null,
+    "outdoor_only": true,
+    "db_scale": null
+  },
+  "split": {
+    "seed": 42,
+    "validation_fraction": 0.15,
+    "test_fraction": 0.15
+  },
+  "task": {
+    "train_inner_side": 64,
+    "train_outer_side": 128,
+    "transfer_inner_side": 128,
+    "transfer_outer_side": 256
+  },
+  "model": {
+    "base_channels": 32,
+    "use_inner_prediction": true,
+    "use_radial_gru": true
+  },
+  "loss": {
+    "huber_beta": 0.02,
+    "cartesian_weight": 0.5,
+    "gradient_weight": 0.05
+  },
+  "training": {
+    "seed": 42,
+    "device": "cuda",
+    "precision": "amp_fp16",
+    "batch_size": 16,
+    "epochs": 200,
+    "learning_rate": 0.0003,
+    "weight_decay": 0.0001,
+    "warmup_epochs": 3,
+    "min_lr_ratio": 0.1,
+    "scheduler": "validation_plateau",
+    "plateau_patience": 5,
+    "plateau_factor": 0.5,
+    "minimum_learning_rate": 0.000003,
+    "minimum_epochs": 30,
+    "early_stopping_patience": 20,
+    "early_stopping_min_delta": 0.0001,
+    "gradient_clip": 1.0,
+    "num_workers": 4
+  },
+  "run_name": "oracle-radial-gru-seed42"
+}
