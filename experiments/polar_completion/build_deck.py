@@ -1,4 +1,4 @@
-"""Render a self-contained, measured three-slide deck without training anything."""
+"""Render a self-contained experiment deck without training anything."""
 
 import argparse
 import base64

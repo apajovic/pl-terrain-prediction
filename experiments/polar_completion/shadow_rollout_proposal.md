@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-07
 
-**Status:** implemented; seed-42 pilots launched after passing preflight.
+**Status:** seed-42 pilots completed; frozen failure analysis added 2026-12-08.
 
 **Revision:** architecture-first experiment; supersedes the excess-loss-target draft.
 
@@ -504,6 +504,178 @@ Suite status, runtime, preflight and comparison reports are written under
 directory; snapshots and epoch checkpoints are hash-verified when mirrored
 back from WSL. The runner is
 `python -m experiments.polar_completion.pathloss_rollout.runner`.
+
+### Seed-42 outcome and failure analysis (2026-12-08)
+
+Both terrain-only models selected epoch 10 and stopped after 30 epochs under the
+minimum-length/validation-plateau rules. On the 7,568 historical test images:
+
+| Model | In-extent RMSE | Beyond-extent RMSE | Beyond-extent mean gain error |
+|---|---:|---:|---:|
+| One-shot control | 4.340 dB | 7.050 dB | +4.265 dB |
+| Multi-shot candidate | 4.336 dB | 8.047 dB | +5.565 dB |
+
+Positive gain error means signal is predicted too strong. Multi-shot failed the
+proposed improvement criterion. This does not establish that all multi-shot
+models fail, nor that retaining the original target is impossible.
+
+**The dominant observed failure is long-range calibration, not missing texture.**
+Decomposing pooled test MSE into squared global bias plus error variance, 84.9%
+of the candidate's extra MSE is accounted for by its larger squared mean bias.
+Removing the measured bias mathematically leaves 5.614 versus 5.813 dB error.
+That is an oracle diagnostic, not a deployable correction or a proposed
+ground-truth calibration step.
+
+The model was trained for only eight 8-row steps, with predicted-row radius
+features from 0 to 63/128. Transfer uses sixteen steps and radius features up to
+127/128. Weight sharing did not teach the correct attenuation law or state
+behavior outside that training support. Raw targets still require learning
+global distance dependence; running a fixed-size band network repeatedly does
+not remove that extrapolation problem. The tests below support that explanation
+but do not uniquely separate coordinate shift from longer-state distribution shift.
+
+#### Frozen validation probes
+
+`pathloss_rollout\diagnose_failure.py` uses 259 validation scenes from all 67
+validation terrain groups, selecting up to four distinct transmitters per group
+with seed 42 and preferring unaugmented files. No weights are updated; test data
+is not used for these interventions. Its instrumented native rollout is checked
+against the original model output. Results are saved in
+`artifacts\pathloss-rollout-v1-suite\failure_diagnostics\validation_probes.json`.
+These subset numbers differ from the full historical-test scores above.
+
+| Validation-only intervention | Beyond-extent RMSE |
+|---|---:|
+| Native one-shot | 7.276 dB |
+| Native multi-shot | 8.236 dB |
+| Multi-shot with correct preceding-band feedback at every outer step (oracle) | 7.122 dB |
+| Multi-shot with outer predicted feedback and its availability removed | 14.315 dB |
+| Multi-shot with hidden state reset at each outer step | 21.886 dB |
+| Multi-shot decoding the full terrain halo before cropping each output core | 8.118 dB |
+| Multi-shot with radius feature capped at the training maximum | 8.873 dB |
+
+The oracle feedback intervention demonstrates that imperfect preceding-band
+information contributes to the candidate's excess error. It changes both the
+feedback values and subsequent hidden states, so it is not an additive causal
+decomposition. Removing feedback is not a valid fix: the trained model depends
+on it, and missing-feedback inputs are themselves a distribution shift.
+
+**This is not evidence of runaway numerical error amplification.** A one-time
++1 dB feedback perturbation at radius 64 changes mean output by only +0.067 dB
+in the next band, declining to about -0.005 dB in the last band. The RMS change
+declines from 0.156 to 0.026 dB. The -1 dB probe behaves similarly. Correcting
+structured feedback at every step helps, but a small isolated offset is damped.
+The native hidden-state RMS changes gradually from 0.535 at row 56 to 0.594 at
+row 120; no NaNs or gross numerical state explosion were observed. This does
+not prove that hidden-state representations generalize correctly.
+
+**There is a secondary core-boundary design weakness.** The current candidate
+crops encoded halo features before running the decoder's radial convolutions.
+Those convolutions therefore replicate each core's endpoints rather than seeing
+neighboring-band decoder context. On the validation subset, beyond-extent radial
+gradient-error RMSE is 2.332 dB across core seams versus 1.428 dB within cores;
+the control scores 1.515 versus 1.449 dB. Decoding the halo and cropping afterward
+helps only 0.118 dB without retraining, so seams are real but not the main cause.
+That intervention is an inference probe, not a validated revised architecture.
+
+**The comparison is parameter-matched, not information-flow-identical.** Both
+models have angular recurrence, but the control decodes the full radial feature
+map and has no prediction-feedback input. The candidate uses local windows,
+compresses previous terrain into recurrent state, and feeds predictions back.
+Thus the experiment changes decoder context and feedback together; its result
+cannot isolate an intrinsic penalty for making multiple function calls.
+
+Neither terrain nor state is simply ignored: zeroing terrain heights increases
+multi-shot subset error to 20.940 dB, and resetting state is even worse. Capping
+radius also hurts, so removing global distance information is not supported as
+a remedy. Angular arc spacing doubles at transfer and remains another unisolated
+distribution shift shared by both models.
+
+Longer training is not the first remedy. Between epochs 10 and 30, candidate
+training loss falls from 0.02252 to 0.01622 while in-extent validation worsens
+from 4.333 to 4.485 dB. The learning preflight established basic optimization,
+not long-range generalization; its passing result did not predict transfer gain.
+
+The next controlled architecture experiment, if authorized, should retain the
+target and compare local band models with **state only versus state plus
+prediction feedback**, with decoder halos preserved in both. That separates
+context from feedback rather than introducing another cumulative bundle.
+Improving physical-range calibration remains a separate requirement; removing
+feedback alone does not teach unseen distance attenuation. A learned smooth
+distance component could later be tested internally without changing targets or
+imposing a free-space formula, but is not established by this analysis.
+No additional training was launched for the failure investigation.
+
+### Authorized v2 protocol: corrected context, longer rollouts, realistic centers
+
+Implementation is isolated in `pathloss_rollout_v2`; all v1 weights and results
+remain frozen. Targets remain PNG/255: no FSPL subtraction, output correction,
+new clipping, rescaling of nested crops, or change to outdoor/floor masks.
+
+1. **Strict controlled pair.** Train width-64 local models with recurrent state
+   only versus state plus four preceding predicted rows. Both retain identical
+   modules and parameter counts, eight-row cores, channel-only normalization,
+   and a separate 12-row terrain halo, preserved through the decoder. The direct
+   convolutional receptive radius is nine rows; a larger-halo equivalence test
+   checks sufficiency. Train radius 64 only; checkpoint-select on validation
+   radius 32..64. After both converge, select the architecture by radius 64..128
+   **validation** RMSE, never test RMSE. This explicitly uses beyond-training-
+   extent validation for architecture selection, not checkpoint selection.
+2. **Full-extent follow-up.** Fresh initialization of the selected design;
+   training labels come exclusively from the same 317 training terrain groups.
+   Alternate actual stopping radii 80, 96, 112 and 128 between shuffled batches,
+   rotated each epoch. Crop model inputs at the selected radius and stop the
+   recurrence there; pad predictions only for the existing fixed-grid loss.
+   Score and checkpoint-select on the complete validation annulus 64..128.
+   This is same-extent generalization across terrains, **not** strict distance
+   extrapolation. Retain the frozen v1 one-shot result as a reference.
+3. **Known-center follow-ups.** Train two fresh copies of the chosen design at
+   full extent: one sees the oracle radius-64 center, the other sees cached
+   predictions from the frozen v1 terrain-only 128-side one-shot predictor.
+   That upstream model uses the same training groups, so validation/test
+   centers are held out by terrain. Training centers are **in-sample, not OOF**;
+   this remaining distribution difference must be reported. Add observed-value
+   and known-mask channels, mask before polar interpolation, exclude the known
+   disk from loss, and copy known Cartesian pixels exactly. Source padding is
+   never marked known. Missing, malformed or hash-mismatched predictions fail
+   explicitly; there is no oracle fallback. Record upstream checkpoint, exact
+   split, native context and every cached file hash. Evaluate both conditioned
+   models with both oracle and predicted centers. Select the practical pipeline
+   among full-extent raw, oracle-trained and prediction-trained models using
+   **predicted-center validation**, before revealing the v2 test results.
+
+Keep the approved optimizer/loss/convergence settings: AdamW LR 3e-4, weight decay
+1e-4, three warmup epochs, plateau factor 0.5/patience 5/minimum LR 3e-6,
+minimum 30 epochs and 20 stale epochs with 1e-4 normalized-RMSE minimum delta;
+200 epochs is a failure guard, not convergence. Loss is area-weighted polar
+smooth L1 (beta .02) + .5 Cartesian MSE + .05 gradient L1. Seed 42, clip norm 1,
+BF16 AMP. The CUDA smoke test found that FP16 overflows even at loss scale 1
+for width 64; FP32 and BF16 backwards are finite. Both v2 arms use BF16, while
+the frozen v1 reference used FP16, another reason not to interpret v2-versus-v1
+differences as a single-factor architecture ablation. Use physical batches of
+eight with two-step gradient accumulation
+for effective batch 16 and memory headroom for the larger decoder halos.
+Checkpoint model, optimizer, scaler, scheduler, convergence, RNG, history,
+configuration, split and source; hash-verify Windows artifact mirrors each epoch.
+
+Before training, run CPU contract tests, CUDA full physical-batch backwards at
+both sizes (including conditioned full extent), and the unchanged 200-update
+eight-training-terrain learnability gate for both strict arms: loss down at
+least 25%, RMSE down at least 20%, final subset RMSE below 10 dB. Restart fresh
+after the gate. This is an optimization gate, not evidence of transfer accuracy.
+
+Report pixel-pooled Cartesian RMSE, signed gain bias, MAE, radial/gain bands and
+0.05-dB histogram percentiles. Use 2,000 terrain-group bootstrap resamples for
+paired beyond-extent comparisons, explicitly within a single training seed.
+The historical test terrains were inspected in prior studies; they are not a
+new untouched holdout. Full-extent improvements cannot establish 1024 accuracy:
+larger reference labels and physical-spacing compatibility remain necessary.
+
+Run the resumable CUDA suite from the repository root with
+`python -m experiments.polar_completion.pathloss_rollout_v2.runner`.
+`--preflight-only` stops after the gate; `--mirror-root` takes the existing
+Windows `experiments\polar_completion` directory. Artifacts are isolated under
+`artifacts\pathloss-rollout-v2-*`.
 
 ### Repository evidence
 

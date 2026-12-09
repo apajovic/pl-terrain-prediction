@@ -14,6 +14,7 @@ from ..test_experiment import small_config
 from .data import RolloutDataset
 from .model import PolarBandNet
 from .runner import loss_for, paired_bootstrap
+from .diagnose_failure import instrumented_rollout, stratified_names, Statistics
 
 
 class RolloutTests(unittest.TestCase):
@@ -93,6 +94,30 @@ class RolloutTests(unittest.TestCase):
         candidate["terrain_group_sse_count"]["beyond_extent"]["a"][1] = 90
         with self.assertRaisesRegex(ValueError, "masks differ"):
             paired_bootstrap(control, candidate)
+
+    def test_native_instrumentation_matches_frozen_rollout(self):
+        inputs = self.source[0]["inputs"][None]
+        model = PolarBandNet(True, width=8).eval()
+        with torch.no_grad():
+            instrumented, trace = instrumented_rollout(model, inputs)
+            self.assertTrue(torch.equal(instrumented, model(inputs)))
+        self.assertEqual(len(trace), 2)
+
+    def test_diagnostic_sampling_uses_distinct_transmitters_and_prefers_originals(self):
+        names = ["1_1_flipped.png", "1_1.png", "1_2.png", "2_1_rot090.png", "2_1.png"]
+        selected = stratified_names(names)
+        self.assertEqual(set(selected), {"1_1.png", "1_2.png", "2_1.png"})
+        self.assertEqual(selected, stratified_names(list(reversed(names))))
+
+    def test_diagnostic_bias_decomposition_is_masked(self):
+        stats = Statistics()
+        stats.add("example", torch.tensor([1.0, 0.0, float("nan")]),
+                  torch.tensor([0.0, 0.0, 0.0]), torch.tensor([1, 1, 0]))
+        result = stats.result()["example"]
+        self.assertEqual(result["pixels"], 2)
+        self.assertAlmostEqual(result["mean_gain_error_db"], 43.5)
+        self.assertAlmostEqual(result["rmse_db"] ** 2,
+                               result["mean_gain_error_db"] ** 2 + result["bias_removed_rmse_db_oracle_diagnostic"] ** 2)
 
 
 if __name__ == "__main__":

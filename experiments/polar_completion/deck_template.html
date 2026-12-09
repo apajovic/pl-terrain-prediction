@@ -24,6 +24,7 @@ nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:cente
 .stat strong{font-size:40px}
 .takeaway{font-size:18px}
 .protocol{font-size:16px;line-height:1.4;margin-top:14px}
+.study-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:22px}.study-grid .card{padding:24px 28px}.study-grid table{font-size:19px}.study-grid th,.study-grid td{padding:11px 8px}.study-grid h2{margin-bottom:14px}.study-grid p{font-size:18px;color:var(--muted)}.study-note{font-size:17px;color:var(--muted);line-height:1.45;margin-top:14px}.status-pill{display:inline-block;background:#fff2d6;color:#815400;border-radius:20px;padding:7px 13px;font-size:15px;font-weight:650}.band-flow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:20px 0}.band-flow span{background:#e8f4f3;border:1px solid #bcded9;border-radius:9px;padding:13px;font-size:17px}.band-flow b{color:var(--teal);font-size:22px}.study-grid .highlight{color:var(--teal);font-weight:700}
 .keyboard-hint{display:none}
 @media print{body{background:white;overflow:visible}.slide,.slide.active{display:block;position:relative;left:0;top:0;transform:none;width:1600px;height:1000px;break-after:page;page-break-after:always}.slide:last-of-type{break-after:auto;page-break-after:auto}nav,.keyboard-hint,dialog{display:none!important}@page{size:1600px 1000px;margin:0}}
 </style>
@@ -68,7 +69,7 @@ nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:cente
 </aside>
 </div>
 <div class="caution"><strong>What this run tests:</strong> completion from a <b>true inner gain map</b>. Coordinates use fixed canonical-pixel spacing; no physical-meter calibration or 1024×1024 deployment is established here.</div>
-<footer class="footer"><span>Polar completion experiment · architecture and actual input contract</span><span>1 / 3</span></footer>
+<footer class="footer"><span>Original oracle-conditioned polar completion model</span><span>1 / 5</span></footer>
 </section>
 
 <section class="slide" id="slide-2" aria-labelledby="training-title">
@@ -95,7 +96,7 @@ nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:cente
 <p class="protocol"><b>dB conversion:</b> RMSE<sub>dB</sub> = 87 × RMSE<sub>normalized</sub>, exactly as in <code>src\python\metrics.py</code>. No clipping is applied to numerical scores.</p>
 </div>
 </div>
-<footer class="footer"><span>Oracle inner conditioning · same frozen checkpoint for both tasks · SHA-256 @@CHECKPOINT@@…</span><span>2 / 3</span></footer>
+<footer class="footer"><span>Original oracle inner conditioning · same frozen checkpoint · SHA-256 @@CHECKPOINT@@…</span><span>2 / 5</span></footer>
 </section>
 
 <section class="slide examples-slide" id="slide-3" aria-labelledby="examples-title">
@@ -109,10 +110,59 @@ nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:cente
 <div class="color-key"><b>Absolute error · unknown annulus only</b><div class="gradient error-gradient"></div><div class="key-ends"><span>0 dB</span><span>≥30 dB</span></div></div>
 <div class="legend-note"><span class="ring-key"></span>Known boundary · dark: buildings · gray: unscored · hatching: missing signal.<br>Shared fixed scales; colors saturate for display only. Metrics use unclipped predictions.<div class="zoom-note">Click any image to inspect it at a larger size. Example RMSE is per-image, not the aggregate test RMSE.</div></div>
 </div>
-<footer class="footer"><span>Target ranks: p10 / p30 / p50 / p70 / p90 · true inner gain supplied · no square-corner or 1024 claim</span><span>3 / 3</span></footer>
+<footer class="footer"><span>Original oracle-conditioned model · target ranks p10 / p30 / p50 / p70 / p90</span><span>3 / 5</span></footer>
 </section>
 
-<nav aria-label="Slide navigation"><button id="previous" type="button" title="Previous slide" aria-label="Previous slide">‹</button><span id="counter" aria-live="polite">1 / 3</span><button id="next" type="button" title="Next slide" aria-label="Next slide">›</button></nav>
+<section class="slide" id="slide-4" aria-labelledby="followup-title">
+<p class="kicker">04 / What the follow-up experiments taught us</p>
+<h1 id="followup-title">Boundary-anchored residuals transferred better, but the first multi-shot design did not</h1>
+<p class="subtitle">These are two different studies: oracle-conditioned completion and terrain-only rollout use different inputs and scoring regions.</p>
+<div class="study-grid">
+<div class="card"><h2>Oracle-centered completion: cumulative ablations</h2>
+<table><thead><tr><th>Model</th><th>64 → 128<br>test RMSE</th><th>128 → 256<br>test RMSE</th></tr></thead><tbody>
+<tr><th>Original</th><td>3.55 dB</td><td>9.74 dB</td></tr>
+<tr><th>Boundary residual</th><td>4.38 dB</td><td>5.73 dB</td></tr>
+<tr><th>+ channel normalization</th><td>4.35 dB</td><td>5.73 dB</td></tr>
+<tr><th>+ relative coordinates</th><td>4.42 dB</td><td>6.25 dB</td></tr>
+<tr><th>+ angular ConvGRU</th><td>4.35 dB</td><td>6.03 dB</td></tr>
+<tr><th>+ MSE-primary objective</th><td>4.23 dB</td><td>6.14 dB</td></tr>
+</tbody></table><p>The residual anchor sharply reduced transfer error. Each subsequent row adds a change to the preceding row; it is not an independent single-factor test.</p></div>
+<div class="card"><h2>Terrain-only: first rollout comparison</h2>
+<table><thead><tr><th>Model</th><th>In-extent<br>test RMSE</th><th>Beyond extent<br>test RMSE</th></tr></thead><tbody>
+<tr><th>One-shot</th><td>4.34 dB</td><td>7.05 dB</td></tr>
+<tr><th>Multi-shot + feedback</th><td>4.34 dB</td><td>8.05 dB</td></tr>
+</tbody></table>
+<p>Beyond-extent difference: <b>+1.00 dB</b> for multi-shot. The paired terrain-group bootstrap 95% interval was <b>+0.77 to +1.24 dB</b> (one training seed).</p>
+<p>Follow-up probes identified gain bias and artificial decoder boundaries. The comparison also changed context and feedback together, so it did not isolate the effect of taking multiple shots.</p>
+</div></div>
+<div class="caution"><strong>Interpretation:</strong> Scores use unchanged PNG/255 targets and the ×87 dB conversion. All reported test terrains were inspected in earlier studies; they are not a new untouched holdout.</div>
+<footer class="footer"><span>Sources: improvement-suite and pathloss-rollout-v1-suite comparison artifacts</span><span>4 / 5</span></footer>
+</section>
+
+<section class="slide" id="slide-5" aria-labelledby="v2-title">
+<p class="kicker">05 / Corrected rollout is training</p>
+<h1 id="v2-title">The corrected local-band comparison is underway; transfer results are not available yet</h1>
+<p class="subtitle">Snapshot: 9 December 2026. Both arms share the same local context, decoder halo and parameter budget; only predicted-output feedback differs.</p>
+<div class="study-grid">
+<div class="card"><h2>One shared network, stepped outward</h2>
+<div class="band-flow"><span>Terrain window<br><b>12-row halo</b></span><b>→</b><span>Encoder +<br>recurrent state</span><b>→</b><span>Decode halo<br>then crop core</span></div>
+<p>Each step predicts an <b>8-row radial core</b>. The feedback arm also receives four preceding predicted rows; the state-only arm receives zeros in those same channels.</p>
+<p>Both models have <b>466,448 parameters</b>. Circular angular convolutions preserve the seam. Training uses the original gain target, BF16, effective batch 16 and seed 42.</p>
+<span class="status-pill">Beyond-extent validation and test: pending</span>
+</div>
+<div class="card"><h2>Strict training: best in-extent validation</h2>
+<table><thead><tr><th>Matched arm</th><th>Best epoch</th><th>RMSE (32 ≤ r &lt; 64)</th></tr></thead><tbody>
+<tr><th>State only</th><td>10</td><td>4.29 dB</td></tr>
+<tr><th>State + predicted feedback</th><td>10</td><td>4.32 dB</td></tr>
+</tbody></table>
+<p><b>State-only:</b> converged after 30 epochs. <b>Feedback:</b> resumed from a checkpoint after interruption and was still training at this snapshot; its result is provisional.</p>
+<p>These are in-extent validation scores, not held-out test or transfer scores. They cannot establish which arm extrapolates better.</p>
+</div></div>
+<div class="caution"><strong>Next:</strong> choose the arm using beyond-extent validation; train it with radius-128 labels from training terrains; then compare oracle and predicted centers. Predicted training centers are in-sample, whereas validation/test centers are held out by terrain. None of this establishes 1024×1024 accuracy.</div>
+<footer class="footer"><span>Snapshot sources: v2 strict training histories and status · physical pixel spacing is unverified</span><span>5 / 5</span></footer>
+</section>
+
+<nav aria-label="Slide navigation"><button id="previous" type="button" title="Previous slide" aria-label="Previous slide">‹</button><span id="counter" aria-live="polite">1 / 5</span><button id="next" type="button" title="Next slide" aria-label="Next slide">›</button></nav>
 <div class="keyboard-hint">← → navigate · F fullscreen · click images to enlarge</div>
 <dialog id="image-dialog" aria-labelledby="image-caption"><button id="close-dialog" type="button">Close ✕</button><img id="large-image" alt=""><p id="image-caption"></p></dialog>
 <script id="example-metadata" type="application/json">@@CASE_MANIFEST@@</script>
