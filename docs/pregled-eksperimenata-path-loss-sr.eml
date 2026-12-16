@@ -1,0 +1,204 @@
+Subject: =?utf-8?q?=C5=A0ta?= smo do sada probali za path-loss predikciju
+X-Unsent: 1
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary="===============4568166465482382830=="
+
+--===============4568166465482382830==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+=C4=86ao,
+
+Evo kratkog pregleda, pore=C4=91anog po tome =C5=A1ta mi trenutno deluje najz=
+animljivije za dalji rad. Ovo je redosled prioriteta, ne stroga rang-lista =
+=E2=80=94 nisu svi modeli trenirani i pore=C4=91eni pod istim uslovima.
+
+1. Polarni hibrid: CNN/U-Net + Transformer + ASPP
+Ovo nam je trenutno glavni, najrazra=C4=91eniji model: lokalnu geometriju obr=
+a=C4=91uje CNN, ASPP hvata kontekst na vi=C5=A1e skala, a Transformer povezuj=
+e udaljene delove mape. Na=C5=A1a polarna varijanta dodaje periodi=C4=8Dnost =
+po uglu i eksplicitne koordinate. Arhitektonska osnova su TransUNet i DeepLab=
+v3; konkretna kombinacija je na=C5=A1a.
+Radovi:
+Chen et al., TransUNet: Transformers Make Strong Encoders for Medical Image S=
+egmentation, 2021
+https://arxiv.org/abs/2102.04306
+Chen et al., Rethinking Atrous Convolution for Semantic Image Segmentation, 2=
+017
+https://arxiv.org/abs/1706.05587
+
+2. Polarni aksijalni Mamba bottleneck
+Posebno obra=C4=91uje radijalni i ugaoni pravac, uz lokalnu konvolucionu gran=
+u. U poslednjem kontrolisanom testu imao je najmanji RMSE: 3,492 dB, naspram =
+3,542 dB za sve=C5=BEe inicijalizovani Transformer+ASPP. Osnova je Mamba; pol=
+arni blok je na=C5=A1a adaptacija.
+Radovi:
+Gu i Dao, Mamba: Linear-Time Sequence Modeling with Selective State Spaces, C=
+OLM 2024
+https://arxiv.org/abs/2312.00752
+
+3. Polarni axial attention
+Attention ide prvo po radijusu, pa po uglu, umesto odjednom izme=C4=91u svih =
+pozicija. Deluje kao prirodan na=C4=8Din da iskoristimo geometriju problema. =
+Dobio je 3,501 dB, prakti=C4=8Dno rame uz rame sa Mambom. Ni ovde ne reproduk=
+ujemo ceo model iz rada.
+Radovi:
+Ho et al., Axial Attention in Multidimensional Transformers, 2019
+https://arxiv.org/abs/1912.12180
+Wang et al., Axial-DeepLab: Stand-Alone Axial-Attention for Panoptic Segmenta=
+tion, ECCV 2020
+https://arxiv.org/abs/2003.07853
+
+4. Bottleneck sa velikim konvolucionim kernelima
+Jednostavnija opcija bez attention-a: koristili smo polarne depthwise kernele=
+ 11=C3=9731. Bio je najmanji i najbr=C5=BEi od novih kandidata, ali sa ne=C5=
+=A1to lo=C5=A1ijim RMSE-om, 3,640 dB. Inspiracija je rad o velikim kernelima;=
+ nije reprodukcija RepLKNet-a.
+Radovi:
+Ding et al., Scaling Up Your Kernels to 31x31: Revisiting Large Kernel Design=
+ in CNNs, CVPR 2022
+https://arxiv.org/abs/2203.06717
+
+5. TransUNet i kompaktna polarna verzija
+Ovo su raniji CNN+Transformer+U-Net eksperimenti iz kojih smo dalje razvijali=
+ polarni pristup. Vredi ih zadr=C5=BEati kao jednostavniju referencu za kasni=
+ji hibrid.
+Radovi:
+Chen et al., TransUNet: Transformers Make Strong Encoders for Medical Image S=
+egmentation, 2021
+https://arxiv.org/abs/2102.04306
+
+6. PMNet v3
+Va=C5=BEan raniji CNN baseline ba=C5=A1 za path-loss prediction, a ne prenet =
+iz segmentacije. Na=C5=A1u lokalnu v3 konfiguraciju ipak treba razlikovati od=
+ originalnog benchmarka.
+Radovi:
+Lee et al., PMNet: Robust Pathloss Map Prediction via Supervised Learning, IE=
+EE GLOBECOM 2023
+https://arxiv.org/abs/2211.10527
+
+7. Raniji samostalni Mamba baseline i zaseban RadioMamba eksperiment
+Probali smo i Mambu kao kompletan model, ne samo kao zamenu bottleneck-a. Za =
+RadioMamba smo proverili zvani=C4=8Dnu implementaciju, ali je du=C5=BEi treni=
+ng prekinut posle problema sa stabilno=C5=A1=C4=87u i brzinom, pa ga ne bih o=
+tpisivao samo na osnovu tog poku=C5=A1aja.
+Radovi:
+Jia et al., RadioMamba: Breaking the Accuracy-Efficiency Trade-Off in Radio M=
+ap Construction Via a Hybrid Mamba-UNet, IEEE TNSE 2025
+https://arxiv.org/abs/2508.09140
+
+8. RadioUNet
+Najjednostavniji domenski baseline koji smo koristili =E2=80=94 koristan kao =
+brza kontrola.
+Radovi:
+Levie et al., RadioUNet: Fast Radio Map Estimation with Convolutional Neural =
+Networks
+https://arxiv.org/abs/1911.09002
+
+Pored toga smo probali residual/dilated CNN kontrole, paralelni naspram sekve=
+ncijalnog ASPP+Transformer povezivanja, Transformer bez ASPP-a, razli=C4=8Dit=
+e polarne rezolucije, Cartesian-only fine-tuning i Mamba=E2=80=93Transformer =
+ensemble.
+
+Va=C5=BEna ograda: poslednji bottleneck testovi imali su po 10.000 update-a s=
+a zamrznutim encoderom i decoderom. Zato njihove rezultate ne treba direktno =
+me=C5=A1ati sa kompletno treniranim modelima. Sve=C5=BEe trenirani bottleneck=
+-i su i dalje iza postoje=C4=87eg polarnog modela, a mala razlika izme=C4=91u=
+ Mambe i axial attention-a tra=C5=BEi vi=C5=A1e seed-ova. Uz istorijsko prekl=
+apanje podataka i augmentaciju pre podele, ovo jo=C5=A1 nije nezavisan test g=
+eneralizacije.
+
+Pozdrav!
+
+--===============4568166465482382830==
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<!DOCTYPE html><html lang=3D"sr-Latn"><head><meta charset=3D"utf-8"></head>
+<body style=3D"font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#222=
+;">
+<p>=C4=86ao,</p>
+<p>Evo kratkog pregleda, pore=C4=91anog po tome =C5=A1ta mi trenutno deluje n=
+ajzanimljivije za dalji rad. Ovo je redosled prioriteta, ne stroga rang-lista=
+ =E2=80=94 nisu svi modeli trenirani i pore=C4=91eni pod istim uslovima.</p>
+<ol style=3D"padding-left:26px;">
+<li style=3D"margin-bottom:16px;"><p><strong>Polarni hibrid: CNN/U-Net + Tran=
+sformer + ASPP</strong><br>Ovo nam je trenutno glavni, najrazra=C4=91eniji mo=
+del: lokalnu geometriju obra=C4=91uje CNN, ASPP hvata kontekst na vi=C5=A1e s=
+kala, a Transformer povezuje udaljene delove mape. Na=C5=A1a polarna varijant=
+a dodaje periodi=C4=8Dnost po uglu i eksplicitne koordinate. Arhitektonska os=
+nova su TransUNet i DeepLabv3; konkretna kombinacija je na=C5=A1a.</p><p styl=
+e=3D"font-size:10pt;">Radovi:<br><a href=3D"https://arxiv.org/abs/2102.04306"=
+>Chen et al., TransUNet: Transformers Make Strong Encoders for Medical Image =
+Segmentation, 2021</a><br><a href=3D"https://arxiv.org/abs/1706.05587">Chen e=
+t al., Rethinking Atrous Convolution for Semantic Image Segmentation, 2017</a=
+></p></li>
+<li style=3D"margin-bottom:16px;"><p><strong>Polarni aksijalni Mamba bottlene=
+ck</strong><br>Posebno obra=C4=91uje radijalni i ugaoni pravac, uz lokalnu ko=
+nvolucionu granu. U poslednjem kontrolisanom testu imao je najmanji RMSE: 3,4=
+92 dB, naspram 3,542 dB za sve=C5=BEe inicijalizovani Transformer+ASPP. Osnov=
+a je Mamba; polarni blok je na=C5=A1a adaptacija.</p><p style=3D"font-size:10=
+pt;">Radovi:<br><a href=3D"https://arxiv.org/abs/2312.00752">Gu i Dao, Mamba:=
+ Linear-Time Sequence Modeling with Selective State Spaces, COLM 2024</a></p>=
+</li>
+<li style=3D"margin-bottom:16px;"><p><strong>Polarni axial attention</strong>=
+<br>Attention ide prvo po radijusu, pa po uglu, umesto odjednom izme=C4=91u s=
+vih pozicija. Deluje kao prirodan na=C4=8Din da iskoristimo geometriju proble=
+ma. Dobio je 3,501 dB, prakti=C4=8Dno rame uz rame sa Mambom. Ni ovde ne repr=
+odukujemo ceo model iz rada.</p><p style=3D"font-size:10pt;">Radovi:<br><a hr=
+ef=3D"https://arxiv.org/abs/1912.12180">Ho et al., Axial Attention in Multidi=
+mensional Transformers, 2019</a><br><a href=3D"https://arxiv.org/abs/2003.078=
+53">Wang et al., Axial-DeepLab: Stand-Alone Axial-Attention for Panoptic Segm=
+entation, ECCV 2020</a></p></li>
+<li style=3D"margin-bottom:16px;"><p><strong>Bottleneck sa velikim konvolucio=
+nim kernelima</strong><br>Jednostavnija opcija bez attention-a: koristili smo=
+ polarne depthwise kernele 11=C3=9731. Bio je najmanji i najbr=C5=BEi od novi=
+h kandidata, ali sa ne=C5=A1to lo=C5=A1ijim RMSE-om, 3,640 dB. Inspiracija je=
+ rad o velikim kernelima; nije reprodukcija RepLKNet-a.</p><p style=3D"font-s=
+ize:10pt;">Radovi:<br><a href=3D"https://arxiv.org/abs/2203.06717">Ding et al=
+., Scaling Up Your Kernels to 31x31: Revisiting Large Kernel Design in CNNs, =
+CVPR 2022</a></p></li>
+<li style=3D"margin-bottom:16px;"><p><strong>TransUNet i kompaktna polarna ve=
+rzija</strong><br>Ovo su raniji CNN+Transformer+U-Net eksperimenti iz kojih s=
+mo dalje razvijali polarni pristup. Vredi ih zadr=C5=BEati kao jednostavniju =
+referencu za kasniji hibrid.</p><p style=3D"font-size:10pt;">Radovi:<br><a hr=
+ef=3D"https://arxiv.org/abs/2102.04306">Chen et al., TransUNet: Transformers =
+Make Strong Encoders for Medical Image Segmentation, 2021</a></p></li>
+<li style=3D"margin-bottom:16px;"><p><strong>PMNet v3</strong><br>Va=C5=BEan =
+raniji CNN baseline ba=C5=A1 za path-loss prediction, a ne prenet iz segmenta=
+cije. Na=C5=A1u lokalnu v3 konfiguraciju ipak treba razlikovati od originalno=
+g benchmarka.</p><p style=3D"font-size:10pt;">Radovi:<br><a href=3D"https://a=
+rxiv.org/abs/2211.10527">Lee et al., PMNet: Robust Pathloss Map Prediction vi=
+a Supervised Learning, IEEE GLOBECOM 2023</a></p></li>
+<li style=3D"margin-bottom:16px;"><p><strong>Raniji samostalni Mamba baseline=
+ i zaseban RadioMamba eksperiment</strong><br>Probali smo i Mambu kao komplet=
+an model, ne samo kao zamenu bottleneck-a. Za RadioMamba smo proverili zvani=
+=C4=8Dnu implementaciju, ali je du=C5=BEi trening prekinut posle problema sa =
+stabilno=C5=A1=C4=87u i brzinom, pa ga ne bih otpisivao samo na osnovu tog po=
+ku=C5=A1aja.</p><p style=3D"font-size:10pt;">Radovi:<br><a href=3D"https://ar=
+xiv.org/abs/2508.09140">Jia et al., RadioMamba: Breaking the Accuracy-Efficie=
+ncy Trade-Off in Radio Map Construction Via a Hybrid Mamba-UNet, IEEE TNSE 20=
+25</a></p></li>
+<li style=3D"margin-bottom:16px;"><p><strong>RadioUNet</strong><br>Najjednost=
+avniji domenski baseline koji smo koristili =E2=80=94 koristan kao brza kontr=
+ola.</p><p style=3D"font-size:10pt;">Radovi:<br><a href=3D"https://arxiv.org/=
+abs/1911.09002">Levie et al., RadioUNet: Fast Radio Map Estimation with Convo=
+lutional Neural Networks</a></p></li>
+</ol>
+<p>Pored toga smo probali residual/dilated CNN kontrole, paralelni naspram se=
+kvencijalnog ASPP+Transformer povezivanja, Transformer bez ASPP-a, razli=C4=
+=8Dite polarne rezolucije, Cartesian-only fine-tuning i Mamba=E2=80=93Transfo=
+rmer ensemble.</p>
+<p>Va=C5=BEna ograda: poslednji bottleneck testovi imali su po 10.000 update-=
+a sa zamrznutim encoderom i decoderom. Zato njihove rezultate ne treba direkt=
+no me=C5=A1ati sa kompletno treniranim modelima. Sve=C5=BEe trenirani bottlen=
+eck-i su i dalje iza postoje=C4=87eg polarnog modela, a mala razlika izme=C4=
+=91u Mambe i axial attention-a tra=C5=BEi vi=C5=A1e seed-ova. Uz istorijsko p=
+reklapanje podataka i augmentaciju pre podele, ovo jo=C5=A1 nije nezavisan te=
+st generalizacije.</p>
+<p>Pozdrav!</p>
+</body></html>
+
+--===============4568166465482382830==--

@@ -677,6 +677,70 @@ Run the resumable CUDA suite from the repository root with
 Windows `experiments\polar_completion` directory. Artifacts are isolated under
 `artifacts\pathloss-rollout-v2-*`.
 
+### Causal radial Mamba versus attention (2026-12-09)
+
+The requested causal-mixer study is complete. Its implementation and runner are
+isolated under `causal_mixer`; the earlier v2 rollout remains paused at its
+mirrored epoch-22 feedback checkpoint. Both new pilots use the same local polar
+CNN, 8-row output cores, 12-row decoder-safe halo, circular angular convolution,
+unchanged terrain-only targets and **no predicted-gain feedback**. Their only
+intentional architecture difference is a causal radial Mamba versus causal
+radial attention with a fixed-distance relative bias. Mamba has 441,872
+parameters; attention has 449,684 (1.8% more). Both use BF16, effective batch
+16, AdamW and seed 42. The Mamba implementation evaluates the full causal
+sequence and has not been benchmarked as an incremental cached-state service.
+
+All 56 completion/causality tests passed; both implementations passed actual
+CUDA causal-prefix/finite-gradient checks, full-size memory checks and an
+independent 200-update eight-training-terrain learnability gate. Both CUDA
+pilot-to-continuation checkpoint/resume smoke tests passed. Full runs started
+from fresh initialization. The pilot budget was 1,000 successful optimizer
+updates per arm. Full radius-64..128 validation (9,416 images in 67 terrain
+groups) selected the architecture **before test evaluation**:
+
+| Pilot | Beyond-training-extent validation RMSE |
+|---|---:|
+| Causal Mamba | 6.9725 dB |
+| Causal attention | 9.1750 dB |
+
+For attention minus Mamba, the paired 2,000-replicate terrain-group bootstrap
+95% interval was +2.0349 to +2.3809 dB. It quantifies terrain variation for
+this one seed, not training-seed uncertainty. Beyond-extent validation was
+used for architecture and checkpoint selection, so this is not an unbiased
+estimate of final transfer performance.
+
+Mamba continued from its pilot checkpoint. The declared stopping rule required
+at least 20,000 successful updates and 10 validation checks without a meaningful
+improvement of 0.0001 normalized RMSE; it stopped at 20,000 updates. **This is
+a patience stop, not evidence that extrapolation accuracy converged:** the best
+beyond-extent checkpoint was the original 1,000-update pilot. The progression
+demonstrates a pronounced mismatch between in-extent fitting and extrapolation:
+
+| Updates | Beyond-extent validation RMSE | Beyond-extent gain bias | In-extent validation RMSE |
+|---:|---:|---:|---:|
+| 1,000 | 6.972 dB | +1.91 dB | 5.22 dB |
+| 2,000 | 8.54 dB | +5.39 dB | 4.88 dB |
+| 10,000 | 14.01 dB | +12.48 dB | 4.80 dB |
+| 20,000 | 13.91 dB | +12.11 dB | 4.42 dB |
+
+The frozen best Mamba checkpoint (1,000 updates) scored **7.0797 dB** RMSE,
+**5.4969 dB** MAE and **+1.4143 dB** mean gain bias on the 7,568 historical
+test images in the beyond-extent annulus. The earlier v1 terrain-only one-shot
+reference scored 7.0503 dB on the same region, but used a different architecture,
+precision and checkpoint-selection protocol; this is descriptive, not a
+controlled head-to-head result. Historical test groups were inspected before
+this study. There are no 1024 reference labels or verified physical spacing.
+
+Results, validation histories, full resumable optimizer states, split and source
+snapshots, and SHA-256-verified mirrored checkpoints are under
+`artifacts\causal-mixer-v2-suite-seed42` and
+`artifacts\causal-mixer-v2-{mamba,attention}-seed42`. The exact frozen winner
+checkpoint SHA-256 is
+`45857417a06587fbf769d208760d912daac95079ddb3ee10d6c57e643f729b21`.
+The attention pilot was not continued after selection. The result supports
+Mamba as the better **pilot** here, but does not support a claim that longer
+training or Mamba alone solves unseen-range calibration.
+
 ### Repository evidence
 
 - `experiments\polar_completion\README.md`: completed protocols and results.

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="sr-Latn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Polarni model za predikciju slabljenja radio-signala: ključne izmene</title>
+</head>
+<body style="margin:24px; color:#242424; background-color:#ffffff; font-family:Calibri,Arial,sans-serif; font-size:11pt; line-height:1.45;">
+  <h1 style="font-size:20pt; color:#17365d; margin:0 0 16px;">Polarni model za predikciju slabljenja radio-signala</h1>
+  <p>Pregled ključnih arhitektonskih i geometrijskih odluka za predikciju <em>path loss</em> mapa iz slika terena. Radovi navedeni uz svaku stavku predstavljaju osnovu ili inspiraciju; konkretna kombinacija modula i njihovo prilagođavanje ovom problemu deo su našeg rešenja.</p>
+  <p style="color:#595959;"><strong>Obuhvat:</strong> kompaktni polarni TransUNet i kasniji hibrid sa dilatiranim enkoderom, polarnim ASPP modulom i Transformerom. Navedeni brojevi parametara odnose se na različite faze razvoja, ne na jedan nepromenjen model.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">1. Kompaktni polarni TransUNet umesto teškog R50 enkodera</h2>
+  <p>Lakši konvolucioni enkoder izdvaja lokalne karakteristike terena, Transformer povezuje udaljene regione, a dekoder preko preskočnih veza (<em>skip connections</em>) obnavlja prostorne detalje. Cilj je manji trošak od varijante sa ResNet-50 enkoderom. U početnoj pretrazi kompaktnih arhitektura razmatrani su modeli sa približno 2,36–6,64 miliona parametara.</p>
+  <p><strong>Rad:</strong> <a href="https://arxiv.org/abs/2102.04306">TransUNet: Transformers Make Strong Encoders for Medical Image Segmentation</a>. Naš model je prilagođavanje ove hibridne ideje regresiji radio-mapa, a ne neizmenjeni TransUNet iz rada.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">2. Polarna reprezentacija sa predajnikom u centru</h2>
+  <p>Slike zgrada i ciljne radio-mape transformišemo u koordinate poluprečnika i ugla. Udaljenost od predajnika tako postaje jedna osa, a pravac druga, što modelu daje eksplicitnu geometrijsku strukturu problema. Time ne pretpostavljamo da je slabljenje jednako u svim pravcima: ugaona osa zadržava informacije o preprekama i njihovim senkama.</p>
+  <p><strong>Rad:</strong> <a href="https://openreview.net/forum?id=HktRlUlAZ">Polar Transformer Networks</a> (<a href="https://arxiv.org/abs/1709.01889">arXiv verzija</a>). U našem slučaju centar određuje položaj predajnika; ne učimo ga posebnim modulom kao u izvornom pristupu.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">3. Periodične ugaone i neperiodične radijalne granice</h2>
+  <p>Prva i poslednja ugaona kolona predstavljaju susedne pravce, pa konvolucije koriste kružno dopunjavanje (<em>circular padding</em>) preko tog spoja. Radijalna osa nije periodična: centar slike nije sused spoljne granice. Zato na njenim ivicama ponavljamo granične vrednosti. Ovakav tretman sprečava veštački prekid između uglova 0° i 360°.</p>
+  <p><strong>Rad:</strong> <a href="https://arxiv.org/abs/2007.10588">CyCNN: A Rotation Invariant CNN using Polar Mapping and Cylindrical Convolution Layers</a>. Cilindrična obrada je literaturna osnova; izbor radijalnog dopunjavanja je naša implementaciona odluka.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">4. Eksplicitni kanali za poluprečnik i ugao</h2>
+  <p>Ulazu dodajemo normalizovani poluprečnik <em>r</em> i kanale <em>sin(θ)</em> i <em>cos(θ)</em>. Mreža tako neposredno dobija informaciju gde se prepreka nalazi u odnosu na predajnik. Sinus i kosinus opisuju pravac bez skoka vrednosti na spoju 0°/360°.</p>
+  <p><strong>Rad:</strong> <a href="https://arxiv.org/abs/1807.03247">An Intriguing Failing of Convolutional Neural Networks and the CoordConv Solution</a>. CoordConv motiviše dodavanje koordinata; izbor polarnih kanala prilagođen je našem zadatku.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">5. Periodično Fourierovo poziciono kodiranje</h2>
+  <p>Transformeru dodajemo pozicione karakteristike <em>r, sin(θ), cos(θ), sin(2θ), cos(2θ)</em>, projektovane u prostor njegovih tokena. Tako razlikuje položaje na mapi, a ugaono kodiranje ostaje kontinuirano preko spoja. Za razliku od rada ispod, koristimo unapred odabrane harmonike, a ne frekvencije koje se uče.</p>
+  <p><strong>Rad:</strong> <a href="https://arxiv.org/abs/2106.02795">Learnable Fourier Features for Multi-Dimensional Spatial Positional Encoding</a>.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">6. Radijalno ponderisanje greške inspirisano Jakobijanom</h2>
+  <p>Polarne ćelije na većem poluprečniku pokrivaju veću površinu u originalnoj slici: element površine je <em>dA = r dr dθ</em>. Zato kombinujemo običnu polarnu MSE grešku sa greškom ponderisanom poluprečnikom. U punim poređenjima njihov odnos je 50:50, kako centralni region ne bi bio nesrazmerno zastupljen.</p>
+  <p><strong>Srodni rad za polarnu reprezentaciju:</strong> <a href="https://openreview.net/forum?id=HktRlUlAZ">Polar Transformer Networks</a>. <strong>Važna razlika:</strong> ovaj konkretan gubitak i odnos 50:50 naša su odluka zasnovana na geometriji; ne pripisujemo ih tom radu.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">7. Dilatirani polarni rezidualni enkoder</h2>
+  <p>Dilatirane konvolucije uzorkuju prostorno razmaknute tačke i tako proširuju vidno polje bez proporcionalnog povećanja broja parametara. U dubljim nivoima enkodera koristimo faktore dilatacije 1/1/2/4, uz rezidualne veze i polarno dopunjavanje granica. Cilj je da model poveže prepreke sa širim oblastima senke u radio-mapi.</p>
+  <p><strong>Rad:</strong> <a href="https://arxiv.org/abs/1706.05587">Rethinking Atrous Convolution for Semantic Image Segmentation</a>. Rad je osnova za dilatiranu obradu, ne za našu konkretnu polarnu arhitekturu.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">8. Anizotropni polarni ASPP</h2>
+  <p>ASPP (<em>Atrous Spatial Pyramid Pooling</em>) kombinuje više veličina vidnog polja. Naša varijanta spaja lokalnu obradu, dilatacije duž radijalne ose, ugaone ose i obe ose, kao i globalni kontekst. Time razlikuje strukture duž putanje od predajnika od struktura oko njega. Rezultati grana se objedinjuju u zajedničku reprezentaciju.</p>
+  <p><strong>Rad:</strong> <a href="https://arxiv.org/abs/1706.05587">Rethinking Atrous Convolution for Semantic Image Segmentation</a>. Razdvajanje na radijalne i ugaone grane predstavlja naše prilagođavanje ASPP-a.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">9. Transformer samo u prostorno smanjenom uskom grlu</h2>
+  <p>Konvolucije obrađuju sliku u višoj rezoluciji, dok globalnu pažnju primenjujemo tek nakon smanjenja obe prostorne dimenzije osam puta. Za ulaz 256 × 768 to daje mrežu 32 × 96, odnosno 3.072 tokena. Četiri Transformer sloja povezuju udaljene regione uz manji trošak nego pažnja na punoj rezoluciji, dok preskočne veze čuvaju detalje za dekoder.</p>
+  <p><strong>Rad:</strong> <a href="https://arxiv.org/abs/2102.04306">TransUNet: Transformers Make Strong Encoders for Medical Image Segmentation</a>. Broj slojeva i prostorno smanjenje odnose se na naš kasniji hibridni model.</p>
+
+  <h2 style="font-size:14pt; color:#17365d; margin:22px 0 6px;">10. Rezolucija 256 × 768 kao kompromis tačnosti i troška</h2>
+  <p>Zadržali smo 256 radijalnih uzoraka i povećali ugaonu rezoluciju na 768. U kratkom poređenju četiri rezolucije, sa 1.000 optimizacionih koraka i efektivnom veličinom serije 32, prelazak sa 768 na 896 uglova smanjio je validacionu MSE grešku za približno 1%, uz duže izvršavanje. Zato je 256 × 768 izabrano za puna poređenja; to nije dokaz da je univerzalno optimalno.</p>
+  <p><strong>Izvor:</strong> naši eksperimenti, dokumentovani u <code>docs\polar-experiment-results.md</code>. Ne postoji poseban rad koji potvrđuje ovaj konkretan izbor rezolucije.</p>
+
+  <p style="margin-top:24px; padding-top:12px; border-top:1px solid #d9e2f3; color:#595959;"><strong>Napomena o rezultatima:</strong> literatura podržava pojedinačne gradivne elemente, ali ne dokazuje da svaki dodatak samostalno poboljšava predikciju slabljenja. Doprinos konkretne kombinacije utvrđujemo kontrolisanim poređenjima na našim podacima.</p>
+</body>
+</html>

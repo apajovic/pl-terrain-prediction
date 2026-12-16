@@ -1,0 +1,147 @@
+{
+  "data": {
+    "skip_preprocess": true,
+    "input_dir": "./data/v3/buildingMap_unwrap",
+    "target_dir": "./data/v3/gainMap_unwrap",
+    "cartesian_target_dir": "./data/v3/gainMap",
+    "cartesian_mask_dir": "./data/v3/buildingMap",
+    "polar_height": 256,
+    "polar_width": 256,
+    "cartesian_height": 256,
+    "cartesian_width": 256,
+    "num_angles": 896,
+    "num_radii": 896,
+    "base_name": "",
+    "max_samples": null
+  },
+  "wrap": true,
+  "model": {
+    "name": "polar-hybrid",
+    "params": {
+      "input_channels": 1,
+      "widths": [
+        32,
+        64,
+        128,
+        192
+      ],
+      "depths": [
+        1,
+        1,
+        2,
+        2
+      ],
+      "encoder_dilations": [
+        1,
+        1,
+        2,
+        4
+      ],
+      "encoder_type": "residual",
+      "multiscale_context": "none",
+      "global_mixer": "none",
+      "aspp_rate": 4,
+      "transformer_layers": 2,
+      "transformer_heads": 4,
+      "transformer_mlp_ratio": 2,
+      "mixer_blocks": 1,
+      "ssm_d_state": 16,
+      "ssm_d_conv": 4,
+      "ssm_expand": 2,
+      "angular_context": 8,
+      "max_sequences_per_chunk": 2048,
+      "dropout_rate": 0.05
+    }
+  },
+  "training": {
+    "batch_size": 8,
+    "seed": 42,
+    "device": "cuda",
+    "optimizer": "adamw",
+    "lr": 0.0004,
+    "weight_decay": 0.00005,
+    "scheduler": "warmup_cosine",
+    "warmup_epochs": 1,
+    "min_lr_ratio": 0.05,
+    "epochs": 8,
+    "val_split": 0.15,
+    "selection_metric": "cartesian_mse",
+    "precision": "amp_fp16",
+    "grad_accum_steps": 1,
+    "grad_clip_norm": 1.0,
+    "allow_tf32": true,
+    "cudnn_benchmark": true,
+    "num_workers": 4,
+    "prefetch_factor": 2,
+    "loss": {
+      "polar_weight": 1.0,
+      "radial_weight": 0.5,
+      "l1_weight": 0.02,
+      "gradient_weight": 0.05,
+      "cartesian_weight": 0.5
+    },
+    "distillation": {
+      "weight": 0.0,
+      "config": "./output/transunet-focused-search/best_config.json",
+      "checkpoint": "./output/transunet-focused/best.pth"
+    },
+    "from_scratch": false,
+    "postprocess_best": false
+  },
+  "module_experiments": {
+    "epochs_per_combination": 8,
+    "radial_resolution": 256,
+    "angular_resolution": 256,
+    "max_samples": 2048,
+    "output_dir": "./output/polar-hybrid-experiments",
+    "summary_out": "./output/polar-hybrid-experiments/summary.json",
+    "best_config_out": "./output/polar-hybrid-experiments/best_config.json",
+    "final_epochs": 180,
+    "final_model_out": "./output/polar-hybrid/best.pth",
+    "final_checkpoint_path": "./output/polar-hybrid/last.pt",
+    "combinations": [
+      {
+        "id": "residual_baseline",
+        "encoder_type": "residual",
+        "multiscale_context": "none",
+        "global_mixer": "none"
+      },
+      {
+        "id": "dilated_encoder",
+        "encoder_type": "dilated",
+        "multiscale_context": "none",
+        "global_mixer": "none"
+      },
+      {
+        "id": "polar_aspp",
+        "encoder_type": "dilated",
+        "multiscale_context": "polar_aspp",
+        "global_mixer": "none"
+      },
+      {
+        "id": "transformer_only",
+        "encoder_type": "dilated",
+        "multiscale_context": "none",
+        "global_mixer": "transformer"
+      },
+      {
+        "id": "aspp_transformer",
+        "encoder_type": "dilated",
+        "multiscale_context": "polar_aspp",
+        "global_mixer": "transformer"
+      },
+      {
+        "id": "mamba_only",
+        "encoder_type": "dilated",
+        "multiscale_context": "none",
+        "global_mixer": "axial_mamba"
+      },
+      {
+        "id": "aspp_mamba",
+        "encoder_type": "dilated",
+        "multiscale_context": "polar_aspp",
+        "global_mixer": "axial_mamba"
+      }
+    ]
+  }
+}

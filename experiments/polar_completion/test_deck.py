@@ -62,7 +62,7 @@ class DeckTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             colorize(np.array([[np.nan]]), ("#000000", "#ffffff"))
 
-    def test_html_contains_five_slides_and_twenty_five_embedded_panels(self):
+    def test_html_contains_six_slides_and_twenty_five_embedded_panels(self):
         buffer = io.BytesIO()
         Image.new("RGB", (8, 8), "white").save(buffer, format="PNG")
         uri = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
@@ -87,7 +87,7 @@ class DeckTests(unittest.TestCase):
         })
         parser = DeckParser()
         parser.feed(html)
-        self.assertEqual(parser.slides, ["slide-1", "slide-2", "slide-3", "slide-4", "slide-5"])
+        self.assertEqual(parser.slides, ["slide-1", "slide-2", "slide-3", "slide-4", "slide-5", "slide-6"])
         self.assertEqual(parser.cases, ["1", "2", "3", "4", "5"])
         self.assertEqual(len(parser.images), 25)
         self.assertFalse(parser.external)
@@ -95,6 +95,9 @@ class DeckTests(unittest.TestCase):
         self.assertIn("8.70", html)
         self.assertIn("Beyond-extent validation and test: pending", html)
         self.assertIn("in-extent validation scores", html)
+        self.assertIn("Causal Mamba won the matched pilot", html)
+        self.assertIn("7.08", html)
+        self.assertIn("13.91 dB", html)
         self.assertNotIn("@@", html)
 
 

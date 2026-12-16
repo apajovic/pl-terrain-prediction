@@ -1,3 +1,4 @@
+# Derived from UNIC-Lab/RadioMamba (MIT); see docs/licenses/RadioMamba-LICENSE.txt.
 # @Description:
 #   Version 13: Simplified version based on v12 Radio-MambaNet architecture.
 #   Implements a hybrid U-Net architecture combining a new SS2D Mamba block for global context

@@ -1,0 +1,52 @@
+{
+  "data": {
+    "input_dir": "./data/v3/buildingMap_unwrap_256x768",
+    "target_dir": "./data/v3/gainMap_unwrap_256x768",
+    "cartesian_target_dir": "./data/v3/gainMap",
+    "cartesian_mask_dir": "./data/v3/buildingMap",
+    "polar_height": 256,
+    "polar_width": 768,
+    "cartesian_height": 256,
+    "cartesian_width": 256,
+    "max_samples": null
+  },
+  "model": {
+    "name": "polar-hybrid",
+    "params": {
+      "input_channels": 1,
+      "widths": [40, 80, 160, 240],
+      "depths": [1, 1, 2, 2],
+      "encoder_dilations": [1, 1, 2, 4],
+      "encoder_type": "dilated",
+      "multiscale_context": "polar_aspp",
+      "global_mixer": "transformer",
+      "context_routing": "parallel",
+      "aspp_rate": 4,
+      "transformer_layers": 4,
+      "transformer_heads": 4,
+      "transformer_mlp_ratio": 3,
+      "transformer_independent_init": true,
+      "dropout_rate": 0.05
+    }
+  },
+  "training": {
+    "seed": 42,
+    "device": "cuda",
+    "batch_size": 2,
+    "val_batch_size": 2,
+    "grad_accum_steps": 16,
+    "optimizer": "adamw",
+    "lr": 0.00001,
+    "weight_decay": 0.00005,
+    "lr_schedule": "constant",
+    "val_split": 0.15,
+    "precision": "amp_fp16",
+    "grad_clip_norm": 1.0,
+    "num_workers": 0,
+    "max_optimizer_steps": 1000,
+    "validation_interval_steps": 250,
+    "loss": {"polar_weight": 0.0, "cartesian_weight": 1.0},
+    "model_out": "./output/polar-aspp-ablation-20261106-seed42/parallel/best.pth",
+    "checkpoint_path": "./output/polar-aspp-ablation-20261106-seed42/parallel/last.pt"
+  }
+}

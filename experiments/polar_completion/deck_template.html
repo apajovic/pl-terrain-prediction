@@ -69,7 +69,7 @@ nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:cente
 </aside>
 </div>
 <div class="caution"><strong>What this run tests:</strong> completion from a <b>true inner gain map</b>. Coordinates use fixed canonical-pixel spacing; no physical-meter calibration or 1024×1024 deployment is established here.</div>
-<footer class="footer"><span>Original oracle-conditioned polar completion model</span><span>1 / 5</span></footer>
+<footer class="footer"><span>Original oracle-conditioned polar completion model</span><span>1 / 6</span></footer>
 </section>
 
 <section class="slide" id="slide-2" aria-labelledby="training-title">
@@ -96,7 +96,7 @@ nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:cente
 <p class="protocol"><b>dB conversion:</b> RMSE<sub>dB</sub> = 87 × RMSE<sub>normalized</sub>, exactly as in <code>src\python\metrics.py</code>. No clipping is applied to numerical scores.</p>
 </div>
 </div>
-<footer class="footer"><span>Original oracle inner conditioning · same frozen checkpoint · SHA-256 @@CHECKPOINT@@…</span><span>2 / 5</span></footer>
+<footer class="footer"><span>Original oracle inner conditioning · same frozen checkpoint · SHA-256 @@CHECKPOINT@@…</span><span>2 / 6</span></footer>
 </section>
 
 <section class="slide examples-slide" id="slide-3" aria-labelledby="examples-title">
@@ -110,7 +110,7 @@ nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:cente
 <div class="color-key"><b>Absolute error · unknown annulus only</b><div class="gradient error-gradient"></div><div class="key-ends"><span>0 dB</span><span>≥30 dB</span></div></div>
 <div class="legend-note"><span class="ring-key"></span>Known boundary · dark: buildings · gray: unscored · hatching: missing signal.<br>Shared fixed scales; colors saturate for display only. Metrics use unclipped predictions.<div class="zoom-note">Click any image to inspect it at a larger size. Example RMSE is per-image, not the aggregate test RMSE.</div></div>
 </div>
-<footer class="footer"><span>Original oracle-conditioned model · target ranks p10 / p30 / p50 / p70 / p90</span><span>3 / 5</span></footer>
+<footer class="footer"><span>Original oracle-conditioned model · target ranks p10 / p30 / p50 / p70 / p90</span><span>3 / 6</span></footer>
 </section>
 
 <section class="slide" id="slide-4" aria-labelledby="followup-title">
@@ -136,13 +136,13 @@ nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:cente
 <p>Follow-up probes identified gain bias and artificial decoder boundaries. The comparison also changed context and feedback together, so it did not isolate the effect of taking multiple shots.</p>
 </div></div>
 <div class="caution"><strong>Interpretation:</strong> Scores use unchanged PNG/255 targets and the ×87 dB conversion. All reported test terrains were inspected in earlier studies; they are not a new untouched holdout.</div>
-<footer class="footer"><span>Sources: improvement-suite and pathloss-rollout-v1-suite comparison artifacts</span><span>4 / 5</span></footer>
+<footer class="footer"><span>Sources: improvement-suite and pathloss-rollout-v1-suite comparison artifacts</span><span>4 / 6</span></footer>
 </section>
 
 <section class="slide" id="slide-5" aria-labelledby="v2-title">
-<p class="kicker">05 / Corrected rollout is training</p>
-<h1 id="v2-title">The corrected local-band comparison is underway; transfer results are not available yet</h1>
-<p class="subtitle">Snapshot: 9 December 2026. Both arms share the same local context, decoder halo and parameter budget; only predicted-output feedback differs.</p>
+<p class="kicker">05 / Corrected local-band rollout</p>
+<h1 id="v2-title">The corrected rollout is paused before its beyond-extent comparison</h1>
+<p class="subtitle">Both arms share the same local context, decoder halo and parameter budget; only predicted-output feedback differs.</p>
 <div class="study-grid">
 <div class="card"><h2>One shared network, stepped outward</h2>
 <div class="band-flow"><span>Terrain window<br><b>12-row halo</b></span><b>→</b><span>Encoder +<br>recurrent state</span><b>→</b><span>Decode halo<br>then crop core</span></div>
@@ -155,14 +155,41 @@ nav{position:fixed;right:18px;bottom:13px;display:flex;gap:6px;align-items:cente
 <tr><th>State only</th><td>10</td><td>4.29 dB</td></tr>
 <tr><th>State + predicted feedback</th><td>10</td><td>4.32 dB</td></tr>
 </tbody></table>
-<p><b>State-only:</b> converged after 30 epochs. <b>Feedback:</b> resumed from a checkpoint after interruption and was still training at this snapshot; its result is provisional.</p>
-<p>These are in-extent validation scores, not held-out test or transfer scores. They cannot establish which arm extrapolates better.</p>
+<p><b>State-only:</b> converged after 30 epochs. <b>Feedback:</b> paused after 22 completed epochs; its checkpoint is preserved.</p>
+<p>These are in-extent validation scores only, not held-out test or transfer scores. No v2 beyond-extent comparison has been completed.</p>
 </div></div>
-<div class="caution"><strong>Next:</strong> choose the arm using beyond-extent validation; train it with radius-128 labels from training terrains; then compare oracle and predicted centers. Predicted training centers are in-sample, whereas validation/test centers are held out by terrain. None of this establishes 1024×1024 accuracy.</div>
-<footer class="footer"><span>Snapshot sources: v2 strict training histories and status · physical pixel spacing is unverified</span><span>5 / 5</span></footer>
+<div class="caution"><strong>Status:</strong> paused at the mirrored epoch-22 checkpoint while causal radial mixer pilots ran. The verified 56,248-scene upstream center cache is ready, but full-extent and oracle-versus-predicted-center runs have not started. No 1024×1024 accuracy is established.</div>
+<footer class="footer"><span>Sources: v2 strict training histories and mirrored status · physical pixel spacing is unverified</span><span>5 / 6</span></footer>
 </section>
 
-<nav aria-label="Slide navigation"><button id="previous" type="button" title="Previous slide" aria-label="Previous slide">‹</button><span id="counter" aria-live="polite">1 / 5</span><button id="next" type="button" title="Next slide" aria-label="Next slide">›</button></nav>
+<section class="slide" id="slide-6" aria-labelledby="mixer-title">
+<p class="kicker">06 / Causal radial mixer study</p>
+<h1 id="mixer-title">Causal Mamba won the matched pilot, but longer training damaged its extrapolation</h1>
+<p class="subtitle">Same local encoder/decoder and training split; only the causal radial mixer changed. Architecture selection used beyond-extent validation before the historical test was evaluated.</p>
+<div class="study-grid">
+<div class="card"><h2>Equal 1,000-update pilot</h2>
+<table><thead><tr><th>Radial mixer</th><th>Parameters</th><th>Validation RMSE<br>(r = 64–128)</th></tr></thead><tbody>
+<tr><th>Causal Mamba</th><td>441,872</td><td>6.97 dB</td></tr>
+<tr><th>Causal radial attention</th><td>449,684</td><td>9.17 dB</td></tr>
+</tbody></table>
+<p>Mamba led attention by <b>2.20 dB</b>. Paired 67-terrain bootstrap for attention minus Mamba: <b>+2.03 to +2.38 dB</b> (95% interval, one seed). The pilot’s validation was used for selection, so this is not an unbiased transfer estimate.</p>
+<p>Both models passed causal-prefix checks, full-size CUDA backward, and the same 200-update training-only learnability gate.</p>
+</div>
+<div class="card"><h2>More fitting did not improve the outer region</h2>
+<table><thead><tr><th>Mamba updates</th><th>Outer validation<br>RMSE (64–128)</th><th>Outer gain bias</th><th>Inner validation<br>RMSE (32–64)</th></tr></thead><tbody>
+<tr><th>1,000 · selected</th><td class="highlight">6.97 dB</td><td>+1.91 dB</td><td>5.22 dB</td></tr>
+<tr><th>2,000</th><td>8.54 dB</td><td>+5.39 dB</td><td>4.88 dB</td></tr>
+<tr><th>10,000</th><td>14.01 dB</td><td>+12.48 dB</td><td>4.80 dB</td></tr>
+<tr><th>20,000 · stopped</th><td>13.91 dB</td><td>+12.11 dB</td><td class="highlight">4.42 dB</td></tr>
+</tbody></table>
+<p>Stopped by a patience rule at 20,000 updates—not because outer-region accuracy converged. The validation-selected checkpoint remained the 1,000-update pilot.</p>
+</div></div>
+<div class="stat-row" style="margin-top:18px"><div class="stat"><span>Frozen selected Mamba · historical test annulus</span><strong>7.08 <small>dB RMSE</small></strong></div><div class="stat alt"><span>Earlier one-shot reference · same annulus, different protocol</span><strong>7.05 <small>dB RMSE</small></strong></div></div>
+<div class="caution"><strong>Interpretation:</strong> Mamba clearly beat attention in this one-seed pilot, but its best test error was essentially the earlier one-shot baseline. More training improved the inner annulus while sharply worsening outer-range bias. These test terrains were previously inspected; this is descriptive, not a fresh holdout or proof of 1024×1024 performance.</div>
+<footer class="footer"><span>Sources: causal-mixer-v2-suite-seed42 selection/result/history · RMSE converted with ×87</span><span>6 / 6</span></footer>
+</section>
+
+<nav aria-label="Slide navigation"><button id="previous" type="button" title="Previous slide" aria-label="Previous slide">‹</button><span id="counter" aria-live="polite">1 / 6</span><button id="next" type="button" title="Next slide" aria-label="Next slide">›</button></nav>
 <div class="keyboard-hint">← → navigate · F fullscreen · click images to enlarge</div>
 <dialog id="image-dialog" aria-labelledby="image-caption"><button id="close-dialog" type="button">Close ✕</button><img id="large-image" alt=""><p id="image-caption"></p></dialog>
 <script id="example-metadata" type="application/json">@@CASE_MANIFEST@@</script>

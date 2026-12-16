@@ -8,6 +8,10 @@
     "wrap_dir": "./data/ter_wrap",
     "num_angles": 896,
     "num_radii": 896,
+    "polar_height": 256,
+    "polar_width": 256,
+    "cartesian_height": 256,
+    "cartesian_width": 256,
     "base_name": "PL"
   },
   "model": {

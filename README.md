@@ -72,6 +72,17 @@ rays with non-periodic bidirectional scans. It uses the same radial, periodic
 gradient, differentiable Cartesian, masked, and distillation losses as the
 compact Polar TransUNet.
 
+To run the resumable equal-budget polar module experiment matrix:
+```bash
+python src/python/run_polar_hybrid_experiments.py \
+  --config configs/polar-hybrid-experiments.json
+```
+
+The experiment compares residual and PMNet-style dilated encoders, Polar ASPP,
+a transformer bottleneck, and axial Mamba while keeping the polar decoder,
+loss, data subset, and optimizer budget fixed. Design rationale and the complete
+matrix are documented in `docs/polar-hybrid-architecture-study.md`.
+
 Before the full run, use the resumable low-cost architecture warm-up:
 ```bash
 python src/python/tune_transunet.py --config configs/transunet-warmup.json

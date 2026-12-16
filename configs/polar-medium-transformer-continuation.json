@@ -1,0 +1,66 @@
+{
+  "data": {
+    "input_dir": "./data/v3/buildingMap_unwrap_256x768",
+    "target_dir": "./data/v3/gainMap_unwrap_256x768",
+    "cartesian_target_dir": "./data/v3/gainMap",
+    "cartesian_mask_dir": "./data/v3/buildingMap",
+    "polar_height": 256,
+    "polar_width": 768,
+    "cartesian_height": 256,
+    "cartesian_width": 256,
+    "max_samples": null
+  },
+  "training": {
+    "seed": 42,
+    "device": "cuda",
+    "batch_size": 2,
+    "grad_accum_steps": 16,
+    "optimizer": "adamw",
+    "lr": 0.0004,
+    "weight_decay": 0.00005,
+    "val_split": 0.15,
+    "precision": "amp_fp16",
+    "grad_clip_norm": 1.0,
+    "num_workers": 4,
+    "prefetch_factor": 2,
+    "loss": {
+      "polar_weight": 1.0,
+      "radial_weight": 0.5,
+      "l1_weight": 0.02,
+      "gradient_weight": 0.05,
+      "cartesian_weight": 0.5
+    }
+  },
+  "comparison": {
+    "output_dir": "./output/polar-medium-transformer-continuation",
+    "max_optimizer_steps": null,
+    "validation_interval_steps": 1000,
+    "lr_patience": 5,
+    "lr_factor": 0.5,
+    "min_lr": 0.000002,
+    "early_stopping_patience": 15,
+    "runs": [
+      {
+        "id": "medium_transformer",
+        "model": {
+          "name": "polar-hybrid",
+          "params": {
+            "input_channels": 1,
+            "widths": [40, 80, 160, 240],
+            "depths": [1, 1, 2, 2],
+            "encoder_dilations": [1, 1, 2, 4],
+            "encoder_type": "dilated",
+            "multiscale_context": "polar_aspp",
+            "global_mixer": "transformer",
+            "aspp_rate": 4,
+            "transformer_layers": 4,
+            "transformer_heads": 4,
+            "transformer_mlp_ratio": 3,
+            "transformer_independent_init": true,
+            "dropout_rate": 0.05
+          }
+        }
+      }
+    ]
+  }
+}

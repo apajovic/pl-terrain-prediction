@@ -76,6 +76,9 @@ def get_model(config):
     elif model_name == 'polar-mamba':
         from .polar_mamba import PolarAxialMambaUNet
         return PolarAxialMambaUNet(config)
+    elif model_name == 'polar-hybrid':
+        from .polar_hybrid import PolarHybridUNet
+        return PolarHybridUNet(config)
 
     elif model_name == 'tiny_vit':
         from .tiny_vit import TinyViT, tiny_vit_5m_256
@@ -91,8 +94,14 @@ def get_model(config):
         from .mamba import RadioMambaNet
         model_config = config.get('model', {}).get('params', {})
         return RadioMambaNet(
-                in_channels=model_config['input_channels']
-            )
+            in_channels=int(model_config.get('input_channels', 3)),
+            out_channels=int(model_config.get('out_channels', 1)),
+            dims=list(model_config.get('dims', [32, 64, 128, 256])),
+            depths=list(model_config.get('depths', [2, 2, 2, 2])),
+            ssm_d_state=int(model_config.get('ssm_d_state', 16)),
+            ssm_d_conv=int(model_config.get('ssm_d_conv', 4)),
+            ssm_expand=int(model_config.get('ssm_expand', 2)),
+        )
 
     # Add more models here as needed
     else:

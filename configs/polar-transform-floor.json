@@ -1,0 +1,31 @@
+{
+  "data": {
+    "input_dir": "./data/v3/buildingMap_unwrap",
+    "target_dir": "./data/v3/gainMap_unwrap",
+    "cartesian_target_dir": "./data/v3/gainMap",
+    "cartesian_mask_dir": "./data/v3/buildingMap",
+    "max_samples": null
+  },
+  "training": {
+    "seed": 42,
+    "val_split": 0.15,
+    "device": "cuda"
+  },
+  "transform_floor_benchmark": {
+    "source_mode": "cartesian",
+    "candidate_resolutions": [
+      [256, 256],
+      [256, 512],
+      [256, 768],
+      [256, 896],
+      [512, 512],
+      [512, 896]
+    ],
+    "output_size": [256, 256],
+    "batch_size": 16,
+    "smoke_max_samples": 2,
+    "output_dir": "./output/polar-transform-floor",
+    "json_filename": "results.json",
+    "csv_filename": "results.csv"
+  }
+}

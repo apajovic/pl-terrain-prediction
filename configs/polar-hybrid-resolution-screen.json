@@ -1,0 +1,225 @@
+{
+  "data": {
+    "skip_preprocess": true,
+    "input_dir": "./data/v3/buildingMap_unwrap",
+    "target_dir": "./data/v3/gainMap_unwrap",
+    "cartesian_target_dir": "./data/v3/gainMap",
+    "cartesian_mask_dir": "./data/v3/buildingMap",
+    "polar_height": 256,
+    "polar_width": 256,
+    "cartesian_height": 256,
+    "cartesian_width": 256,
+    "num_angles": 256,
+    "num_radii": 256,
+    "base_name": "",
+    "max_samples": null
+  },
+  "wrap": true,
+  "model": {
+    "name": "polar-hybrid",
+    "params": {
+      "input_channels": 1,
+      "widths": [
+        32,
+        64,
+        128,
+        192
+      ],
+      "depths": [
+        1,
+        1,
+        2,
+        2
+      ],
+      "encoder_dilations": [
+        1,
+        1,
+        2,
+        4
+      ],
+      "encoder_type": "dilated",
+      "multiscale_context": "none",
+      "global_mixer": "none",
+      "aspp_rate": 4,
+      "transformer_layers": 2,
+      "transformer_heads": 4,
+      "transformer_mlp_ratio": 2,
+      "mixer_blocks": 1,
+      "ssm_d_state": 16,
+      "ssm_d_conv": 4,
+      "ssm_expand": 2,
+      "angular_context": 8,
+      "max_sequences_per_chunk": 2048,
+      "dropout_rate": 0.05
+    }
+  },
+  "training": {
+    "batch_size": 8,
+    "seed": 42,
+    "device": "cuda",
+    "optimizer": "adamw",
+    "lr": 0.0004,
+    "weight_decay": 0.00005,
+    "scheduler": "warmup_cosine",
+    "warmup_steps": 125,
+    "min_lr_ratio": 0.05,
+    "epochs": 180,
+    "val_split": 0.15,
+    "selection_metric": "cartesian_mse",
+    "precision": "amp_fp16",
+    "grad_accum_steps": 4,
+    "grad_clip_norm": 1.0,
+    "allow_tf32": true,
+    "cudnn_benchmark": true,
+    "num_workers": 4,
+    "prefetch_factor": 2,
+    "loss": {
+      "polar_weight": 1.0,
+      "radial_weight": 0.5,
+      "l1_weight": 0.02,
+      "gradient_weight": 0.05,
+      "cartesian_weight": 0.5
+    },
+    "distillation": {
+      "weight": 0.0,
+      "config": null,
+      "checkpoint": null
+    },
+    "from_scratch": false,
+    "postprocess_best": false
+  },
+  "module_experiments": {
+    "max_optimizer_steps": 1000,
+    "validation_interval_steps": 250,
+    "max_samples": null,
+    "effective_batch_size": 32,
+    "output_dir": "./output/polar-hybrid-resolution-screen",
+    "summary_out": "./output/polar-hybrid-resolution-screen/summary.json",
+    "best_config_out": "./output/polar-hybrid-resolution-screen/best_config.json",
+    "final_epochs": 180,
+    "final_model_out": "./output/polar-hybrid/best.pth",
+    "final_checkpoint_path": "./output/polar-hybrid/last.pt",
+    "runs": [
+      {
+        "id": "mamba_only",
+        "encoder_type": "dilated",
+        "multiscale_context": "none",
+        "global_mixer": "axial_mamba",
+        "radial_resolution": 256,
+        "angular_resolution": 256,
+        "seed": 42,
+        "micro_batch_size": 8,
+        "gradient_accumulation_steps": 4,
+        "data_params": {
+          "input_dir": "./data/v3/buildingMap_unwrap",
+          "target_dir": "./data/v3/gainMap_unwrap"
+        }
+      },
+      {
+        "id": "mamba_only",
+        "encoder_type": "dilated",
+        "multiscale_context": "none",
+        "global_mixer": "axial_mamba",
+        "radial_resolution": 256,
+        "angular_resolution": 512,
+        "seed": 42,
+        "micro_batch_size": 4,
+        "gradient_accumulation_steps": 8,
+        "data_params": {
+          "input_dir": "./data/v3/buildingMap_unwrap_256x512",
+          "target_dir": "./data/v3/gainMap_unwrap_256x512"
+        }
+      },
+      {
+        "id": "mamba_only",
+        "encoder_type": "dilated",
+        "multiscale_context": "none",
+        "global_mixer": "axial_mamba",
+        "radial_resolution": 256,
+        "angular_resolution": 768,
+        "seed": 42,
+        "micro_batch_size": 4,
+        "gradient_accumulation_steps": 8,
+        "data_params": {
+          "input_dir": "./data/v3/buildingMap_unwrap_256x768",
+          "target_dir": "./data/v3/gainMap_unwrap_256x768"
+        }
+      },
+      {
+        "id": "mamba_only",
+        "encoder_type": "dilated",
+        "multiscale_context": "none",
+        "global_mixer": "axial_mamba",
+        "radial_resolution": 256,
+        "angular_resolution": 896,
+        "seed": 42,
+        "micro_batch_size": 4,
+        "gradient_accumulation_steps": 8,
+        "data_params": {
+          "input_dir": "./data/v3/buildingMap_unwrap_256x896",
+          "target_dir": "./data/v3/gainMap_unwrap_256x896"
+        }
+      },
+      {
+        "id": "aspp_transformer",
+        "encoder_type": "dilated",
+        "multiscale_context": "polar_aspp",
+        "global_mixer": "transformer",
+        "radial_resolution": 256,
+        "angular_resolution": 256,
+        "seed": 42,
+        "micro_batch_size": 8,
+        "gradient_accumulation_steps": 4,
+        "data_params": {
+          "input_dir": "./data/v3/buildingMap_unwrap",
+          "target_dir": "./data/v3/gainMap_unwrap"
+        }
+      },
+      {
+        "id": "aspp_transformer",
+        "encoder_type": "dilated",
+        "multiscale_context": "polar_aspp",
+        "global_mixer": "transformer",
+        "radial_resolution": 256,
+        "angular_resolution": 512,
+        "seed": 42,
+        "micro_batch_size": 4,
+        "gradient_accumulation_steps": 8,
+        "data_params": {
+          "input_dir": "./data/v3/buildingMap_unwrap_256x512",
+          "target_dir": "./data/v3/gainMap_unwrap_256x512"
+        }
+      },
+      {
+        "id": "aspp_transformer",
+        "encoder_type": "dilated",
+        "multiscale_context": "polar_aspp",
+        "global_mixer": "transformer",
+        "radial_resolution": 256,
+        "angular_resolution": 768,
+        "seed": 42,
+        "micro_batch_size": 2,
+        "gradient_accumulation_steps": 16,
+        "data_params": {
+          "input_dir": "./data/v3/buildingMap_unwrap_256x768",
+          "target_dir": "./data/v3/gainMap_unwrap_256x768"
+        }
+      },
+      {
+        "id": "aspp_transformer",
+        "encoder_type": "dilated",
+        "multiscale_context": "polar_aspp",
+        "global_mixer": "transformer",
+        "radial_resolution": 256,
+        "angular_resolution": 896,
+        "seed": 42,
+        "micro_batch_size": 2,
+        "gradient_accumulation_steps": 16,
+        "data_params": {
+          "input_dir": "./data/v3/buildingMap_unwrap_256x896",
+          "target_dir": "./data/v3/gainMap_unwrap_256x896"
+        }
+      }
+    ]
+  }
+}

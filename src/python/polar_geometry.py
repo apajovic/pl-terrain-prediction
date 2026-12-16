@@ -5,6 +5,60 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
+class DifferentiableCartesianToPolar(nn.Module):
+    def __init__(self, output_size=(256, 256)):
+        super().__init__()
+        self.output_size = tuple(output_size)
+        self.register_buffer("_grid", torch.empty(0), persistent=False)
+        self._cartesian_size = None
+
+    def _build_grid(self, height, width, device, dtype):
+        radial_samples, angular_samples = self.output_size
+        center_y = height / 2.0
+        center_x = width / 2.0
+        max_radius = min(
+            center_y,
+            center_x,
+            height - center_y,
+            width - center_x,
+        )
+        radius = torch.linspace(
+            0.0,
+            max_radius,
+            radial_samples,
+            device=device,
+            dtype=dtype,
+        )
+        angle = (
+            torch.arange(angular_samples, device=device, dtype=dtype)
+            * (2.0 * math.pi / angular_samples)
+        )
+        rr, theta = torch.meshgrid(radius, angle, indexing="ij")
+        x = center_x + rr * torch.cos(theta)
+        y = center_y + rr * torch.sin(theta)
+        grid_x = 2.0 * x / max(1, width - 1) - 1.0
+        grid_y = 2.0 * y / max(1, height - 1) - 1.0
+        self._grid = torch.stack([grid_x, grid_y], dim=-1).unsqueeze(0)
+        self._cartesian_size = (height, width)
+
+    def forward(self, cartesian):
+        height, width = cartesian.shape[-2:]
+        if (
+            self._cartesian_size != (height, width)
+            or self._grid.device != cartesian.device
+            or self._grid.dtype != cartesian.dtype
+        ):
+            self._build_grid(height, width, cartesian.device, cartesian.dtype)
+        grid = self._grid.expand(cartesian.shape[0], -1, -1, -1)
+        return F.grid_sample(
+            cartesian,
+            grid,
+            mode="bilinear",
+            padding_mode="zeros",
+            align_corners=True,
+        )
+
+
 class DifferentiablePolarToCartesian(nn.Module):
     def __init__(self, output_size=(256, 256)):
         super().__init__()

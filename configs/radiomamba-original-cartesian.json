@@ -1,0 +1,41 @@
+{
+  "data": {
+    "skip_preprocess": true,
+    "input_dirs": [
+      "./data/v3/buildingMap",
+      "./data/v3/antenaPosition",
+      "./data/v3/buildingMap"
+    ],
+    "target_dir": "./data/v3/gainMap",
+    "cartesian_target_dir": "./data/v3/gainMap",
+    "cartesian_mask_dir": "./data/v3/buildingMap",
+    "cartesian_height": 256,
+    "cartesian_width": 256
+  },
+  "model": {
+    "name": "mamba",
+    "params": {
+      "input_channels": 3,
+      "out_channels": 1,
+      "dims": [48, 96, 192, 384],
+      "depths": [2, 3, 4, 2],
+      "ssm_d_state": 32,
+      "ssm_d_conv": 4,
+      "ssm_expand": 2
+    }
+  },
+  "training": {
+    "seed": 42,
+    "device": "cuda",
+    "batch_size": 4,
+    "val_batch_size": 8,
+    "val_split": 0.15,
+    "num_workers": 4,
+    "loss": {"cartesian_weight": 1.0}
+  },
+  "evaluation": {
+    "model_path": "./output/radiomamba-original-cartesian/pretrained.ckpt",
+    "output_path": "./output/radiomamba-original-cartesian/evaluation.json",
+    "precision": "float32"
+  }
+}

@@ -8,7 +8,7 @@ import torch.distributed as dist
 import torch.nn.functional as F
 import mlflow
 
-from data.dataloader import get_dataloaders, ROW_SPLIT_TRANSFORM, BASIC_TRANSFORM
+from data.dataloader import build_transform, get_dataloaders, get_tensor_sizes
 from ddp_utils import (
     initialize_ddp,
     cleanup_ddp,
@@ -59,6 +59,7 @@ class TerrainRegressionLoss(torch.nn.Module):
         radial_weight=0.0,
         cartesian_weight=0.0,
         distillation_weight=0.0,
+        cartesian_output_size=(256, 256),
     ):
         super().__init__()
         self.gradient_weight = float(gradient_weight)
@@ -68,7 +69,7 @@ class TerrainRegressionLoss(torch.nn.Module):
         self.cartesian_weight = float(cartesian_weight)
         self.distillation_weight = float(distillation_weight)
         self.polar_to_cartesian = (
-            DifferentiablePolarToCartesian()
+            DifferentiablePolarToCartesian(output_size=cartesian_output_size)
             if self.cartesian_weight > 0
             else None
         )
@@ -99,7 +100,7 @@ class TerrainRegressionLoss(torch.nn.Module):
             + (1.0 - self.radial_weight) * regular_mse
         )
 
-    def forward(
+    def compute_components(
         self,
         outputs,
         targets,
@@ -107,11 +108,16 @@ class TerrainRegressionLoss(torch.nn.Module):
         cartesian_valid_mask=None,
         teacher_outputs=None,
     ):
+        components = {}
         loss = outputs.new_zeros(())
         if self.polar_weight > 0:
-            loss = loss + self.polar_weight * self._polar_mse(outputs, targets)
+            polar_mse = self._polar_mse(outputs, targets)
+            components["polar_mse"] = polar_mse
+            loss = loss + self.polar_weight * polar_mse
         if self.l1_weight > 0 and self.polar_weight > 0:
-            loss = loss + self.l1_weight * F.l1_loss(outputs, targets)
+            polar_l1 = F.l1_loss(outputs, targets)
+            components["polar_l1"] = polar_l1
+            loss = loss + self.l1_weight * polar_l1
         if self.gradient_weight > 0 and self.polar_weight > 0:
             output_dx = outputs[..., :, 1:] - outputs[..., :, :-1]
             target_dx = targets[..., :, 1:] - targets[..., :, :-1]
@@ -124,6 +130,7 @@ class TerrainRegressionLoss(torch.nn.Module):
                 + F.l1_loss(output_seam, target_seam)
                 + F.l1_loss(output_dy, target_dy)
             )
+            components["gradient"] = gradient_loss
             loss = loss + self.gradient_weight * gradient_loss
         if self.cartesian_weight > 0:
             if cartesian_targets is None or cartesian_valid_mask is None:
@@ -143,16 +150,40 @@ class TerrainRegressionLoss(torch.nn.Module):
                 cartesian_targets,
                 valid_mask,
             )
+            components["cartesian_mse"] = cartesian_loss
             loss = loss + self.cartesian_weight * cartesian_loss
         if self.distillation_weight > 0:
             if teacher_outputs is None:
                 raise ValueError(
                     "Teacher outputs are required when distillation_weight > 0"
                 )
-            loss = loss + self.distillation_weight * F.mse_loss(
+            distillation_mse = F.mse_loss(
                 outputs, teacher_outputs
             )
-        return loss
+            components["distillation_mse"] = distillation_mse
+            loss = loss + self.distillation_weight * distillation_mse
+        components["total"] = loss
+        return components
+
+    def forward(
+        self,
+        outputs,
+        targets,
+        cartesian_targets=None,
+        cartesian_valid_mask=None,
+        teacher_outputs=None,
+        return_components=False,
+    ):
+        components = self.compute_components(
+            outputs,
+            targets,
+            cartesian_targets,
+            cartesian_valid_mask,
+            teacher_outputs,
+        )
+        if return_components:
+            return components
+        return components["total"]
 
 
 def unpack_batch(batch):
@@ -171,6 +202,7 @@ def compute_loss(
     cartesian_targets=None,
     cartesian_valid_mask=None,
     teacher_outputs=None,
+    return_components=False,
 ):
     if isinstance(criterion, TerrainRegressionLoss):
         return criterion(
@@ -179,8 +211,12 @@ def compute_loss(
             cartesian_targets,
             cartesian_valid_mask,
             teacher_outputs,
+            return_components=return_components,
         )
-    return criterion(outputs, targets)
+    loss = criterion(outputs, targets)
+    if return_components:
+        return {"total": loss}
+    return loss
 
 
 def build_optimizer(model, config):
@@ -201,9 +237,39 @@ def build_optimizer(model, config):
     raise ValueError(f"Unsupported optimizer: {optimizer_type}")
 
 
-def build_scheduler(optimizer, config, num_epochs):
+def scheduler_interval(config):
+    configured_interval = config.get("training.scheduler_interval")
+    if configured_interval:
+        interval = str(configured_interval).lower()
+    elif (
+        config.get("training.warmup_steps") is not None
+        or config.get("training.max_optimizer_steps") is not None
+        or config.get("training.max_steps") is not None
+    ):
+        interval = "step"
+    else:
+        interval = "epoch"
+    if interval not in {"epoch", "step"}:
+        raise ValueError("training.scheduler_interval must be 'epoch' or 'step'")
+    return interval
+
+
+def max_optimizer_steps(config):
+    value = config.get("training.max_optimizer_steps")
+    if value is None:
+        value = config.get("training.max_steps")
+    if value is None:
+        return None
+    value = int(value)
+    return value if value > 0 else None
+
+
+def build_scheduler(optimizer, config, num_epochs, total_optimizer_steps=None):
     scheduler_type = config.get("training.scheduler", "warmup_cosine").lower()
+    interval = scheduler_interval(config)
     if scheduler_type == "step":
+        if interval != "epoch":
+            raise ValueError("StepLR only supports epoch scheduler intervals")
         return torch.optim.lr_scheduler.StepLR(
             optimizer,
             step_size=config.get("training.lr_step", 80),
@@ -212,16 +278,30 @@ def build_scheduler(optimizer, config, num_epochs):
     if scheduler_type != "warmup_cosine":
         raise ValueError(f"Unsupported scheduler: {scheduler_type}")
 
-    warmup_epochs = min(
-        int(config.get("training.warmup_epochs", 5)),
-        max(0, num_epochs - 1),
-    )
     min_lr_ratio = float(config.get("training.min_lr_ratio", 0.03))
+    if interval == "step":
+        if total_optimizer_steps is None or int(total_optimizer_steps) < 1:
+            raise ValueError(
+                "Step-based warmup/cosine scheduling requires total_optimizer_steps"
+            )
+        schedule_length = int(total_optimizer_steps)
+        warmup_length = min(
+            int(config.get("training.warmup_steps", 0)),
+            max(0, schedule_length - 1),
+        )
+    else:
+        schedule_length = int(num_epochs)
+        warmup_length = min(
+            int(config.get("training.warmup_epochs", 5)),
+            max(0, schedule_length - 1),
+        )
 
-    def lr_lambda(epoch):
-        if warmup_epochs > 0 and epoch < warmup_epochs:
-            return max(min_lr_ratio, float(epoch + 1) / warmup_epochs)
-        progress = (epoch - warmup_epochs) / max(1, num_epochs - warmup_epochs - 1)
+    def lr_lambda(position):
+        if warmup_length > 0 and position < warmup_length:
+            return max(min_lr_ratio, float(position + 1) / warmup_length)
+        progress = (position - warmup_length) / max(
+            1, schedule_length - warmup_length - 1
+        )
         cosine = 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress)))
         return min_lr_ratio + (1.0 - min_lr_ratio) * cosine
 
@@ -272,10 +352,12 @@ def save_training_checkpoint(
     epoch,
     best_val_loss,
     config,
+    global_optimizer_step=None,
+    training_state=None,
 ):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     checkpoint = {
-        "format_version": 2,
+        "format_version": 3,
         "epoch": epoch,
         "model_state": model_state_dict(model),
         "optimizer_state": optimizer.state_dict(),
@@ -284,6 +366,10 @@ def save_training_checkpoint(
         "best_val_loss": best_val_loss,
         "config": config.as_dict(),
     }
+    if global_optimizer_step is not None:
+        checkpoint["global_optimizer_step"] = int(global_optimizer_step)
+    if training_state is not None:
+        checkpoint["training_state"] = training_state
     temporary_path = f"{path}.tmp"
     torch.save(checkpoint, temporary_path)
     os.replace(temporary_path, path)
@@ -297,10 +383,16 @@ def resume_training(
     scheduler,
     scaler,
     device,
+    return_global_step=False,
+    optimizer_steps_per_epoch=0,
+    return_training_state=False,
 ):
     path = checkpoint_path if os.path.exists(checkpoint_path) else legacy_model_path
     if not path or not os.path.exists(path):
-        return 0, float("inf"), None
+        result = (0, float("inf"), None, 0)
+        if return_training_state:
+            return (*result, {})
+        return result if return_global_step else result[:3]
 
     checkpoint = torch.load(path, map_location=device)
     if isinstance(checkpoint, dict) and "model_state" in checkpoint:
@@ -309,24 +401,49 @@ def resume_training(
         scheduler.load_state_dict(checkpoint["scheduler_state"])
         if checkpoint.get("scaler_state"):
             scaler.load_state_dict(checkpoint["scaler_state"])
-        return (
-            int(checkpoint.get("epoch", -1)) + 1,
+        start_epoch = int(checkpoint.get("epoch", -1)) + 1
+        global_optimizer_step = int(
+            checkpoint.get(
+                "global_optimizer_step",
+                start_epoch * int(optimizer_steps_per_epoch),
+            )
+        )
+        result = (
+            start_epoch,
             float(checkpoint.get("best_val_loss", float("inf"))),
             path,
+            global_optimizer_step,
         )
+        if return_training_state:
+            return (*result, checkpoint.get("training_state", {}))
+        return result if return_global_step else result[:3]
 
     load_model_state(model, checkpoint)
-    return 0, float("inf"), path
+    result = (0, float("inf"), path, 0)
+    if return_training_state:
+        return (*result, {})
+    return result if return_global_step else result[:3]
 
 
 def preprocess_data(config):
+    polar_size = (
+        int(config.get("data.polar_height", config.get("data.num_radii", 256))),
+        int(config.get("data.polar_width", config.get("data.num_angles", 256))),
+    )
     unwrap_img(
         config.get("data.wrap_dir"),
         config.get("data.unwrap_dir"),
-        config.get("data.num_angles", 256),
-        config.get("data.num_radii", 256),
-        (256, 256),
-        config.get("data.base_name", "PL"),
+        polar_size[1],
+        polar_size[0],
+        polar_size,
+        config.get("data.make_static", False),
+        config.get(
+            "data.base_img_path",
+            "data/base/out_unwrapped/no_obstacle_unwrapped.png",
+        ),
+        n_jobs=int(config.get("data.preprocess_jobs", -1)),
+        method=config.get("data.unwrap_method", "nearest"),
+        overwrite=bool(config.get("data.overwrite_preprocessed", False)),
     )
 
 
@@ -369,9 +486,18 @@ def train_one_epoch(
     amp_dtype=torch.float16,
     grad_clip_norm=0.0,
     teacher_model=None,
+    scheduler=None,
+    step_scheduler=False,
+    global_optimizer_step=0,
+    max_optimizer_step=None,
+    return_details=False,
 ):
     model.train()
-    running_loss = 0.0
+    running_loss = torch.zeros((), dtype=torch.float64, device=device)
+    processed_batches = 0
+    component_sums = {}
+    component_samples = 0
+    stopped_at_step_budget = False
 
     # Set epoch for DistributedSampler to ensure proper shuffling across ranks
     if hasattr(loader, "sampler") and hasattr(loader.sampler, "set_epoch"):
@@ -407,42 +533,83 @@ def train_one_epoch(
                 if teacher_model is not None:
                     with torch.no_grad():
                         teacher_outputs = teacher_model(inputs)
-                loss = compute_loss(
+                loss_components = compute_loss(
                     criterion,
                     outputs,
                     targets,
                     cartesian_targets,
                     cartesian_valid_mask,
                     teacher_outputs,
+                    return_components=True,
                 )
+                loss = loss_components["total"]
                 scaled_loss = loss / grad_accum_steps
             if scaler is not None and scaler.is_enabled():
                 scaler.scale(scaled_loss).backward()
             else:
                 scaled_loss.backward()
 
-        running_loss += loss.item()
+        running_loss.add_(loss.detach())
+        processed_batches += 1
+        batch_size = inputs.shape[0]
+        component_samples += batch_size
+        if return_details:
+            for name, value in loss_components.items():
+                if name not in component_sums:
+                    component_sums[name] = torch.zeros(
+                        (), dtype=torch.float64, device=device
+                    )
+                component_sums[name].add_(value.detach(), alpha=batch_size)
 
         if is_sync_step:
+            optimizer_step_performed = True
             if scaler is not None and scaler.is_enabled():
+                scale_before_step = scaler.get_scale()
                 if grad_clip_norm > 0:
                     scaler.unscale_(optimizer)
                     torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)
                 scaler.step(optimizer)
                 scaler.update()
+                optimizer_step_performed = scaler.get_scale() >= scale_before_step
             else:
                 if grad_clip_norm > 0:
                     torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)
                 optimizer.step()
             optimizer.zero_grad(set_to_none=True)
+            if optimizer_step_performed:
+                global_optimizer_step += 1
+                if step_scheduler and scheduler is not None:
+                    scheduler.step()
+            if (
+                max_optimizer_step is not None
+                and global_optimizer_step >= max_optimizer_step
+            ):
+                stopped_at_step_budget = True
+                break
 
     # Synchronize loss across all processes (scalar only)
-    avg_loss = running_loss / len(loader)
+    avg_loss_tensor = running_loss / max(1, processed_batches)
     if is_distributed_training():
-        loss_tensor = torch.tensor([avg_loss], dtype=torch.float32, device=device)
-        dist.all_reduce(loss_tensor, op=dist.ReduceOp.SUM)
-        avg_loss = loss_tensor.item() / get_world_size()
+        dist.all_reduce(avg_loss_tensor, op=dist.ReduceOp.SUM)
+        avg_loss_tensor /= get_world_size()
+    avg_loss = avg_loss_tensor.item()
 
+    if return_details:
+        component_means = {}
+        if component_sums:
+            names = sorted(component_sums)
+            values = torch.stack([component_sums[name] for name in names])
+            values /= max(1, component_samples)
+            if is_distributed_training():
+                dist.all_reduce(values, op=dist.ReduceOp.SUM)
+                values /= get_world_size()
+            component_means = dict(zip(names, values.cpu().tolist()))
+        return {
+            "loss": avg_loss,
+            "components": component_means,
+            "global_optimizer_step": global_optimizer_step,
+            "stopped_at_step_budget": stopped_at_step_budget,
+        }
     return avg_loss
 
 
@@ -456,7 +623,22 @@ def validate(
     collect_predictions=False,
 ):
     model.eval()
-    val_loss = 0.0
+    val_loss = torch.zeros((), dtype=torch.float64, device=device)
+    processed_batches = 0
+    cartesian_squared_error_sum = torch.zeros(
+        (), dtype=torch.float64, device=device
+    )
+    cartesian_valid_count = torch.zeros(
+        (), dtype=torch.float64, device=device
+    )
+    exact_cartesian_metric = (
+        isinstance(criterion, TerrainRegressionLoss)
+        and criterion.cartesian_weight > 0
+        and criterion.polar_weight == 0
+        and criterion.l1_weight == 0
+        and criterion.gradient_weight == 0
+        and criterion.distillation_weight == 0
+    )
     preds = []
     with torch.no_grad():
         for batch in loader:
@@ -472,24 +654,56 @@ def validate(
                 )
             with autocast_context(device, amp_enabled, amp_dtype):
                 outputs = model(inputs)
-                val_loss += compute_loss(
-                    criterion,
-                    outputs,
-                    targets,
-                    cartesian_targets,
-                    cartesian_valid_mask,
-                ).item()
+                if not exact_cartesian_metric:
+                    val_loss.add_(
+                        compute_loss(
+                            criterion,
+                            outputs,
+                            targets,
+                            cartesian_targets,
+                            cartesian_valid_mask,
+                        ).detach()
+                    )
+            processed_batches += 1
+            if exact_cartesian_metric:
+                if cartesian_targets is None or cartesian_valid_mask is None:
+                    raise ValueError(
+                        "Cartesian targets and masks are required when cartesian_weight > 0"
+                    )
+                wrapped_outputs = criterion.polar_to_cartesian(outputs)
+                valid_mask = (
+                    cartesian_valid_mask.to(dtype=outputs.dtype)
+                    * criterion.polar_to_cartesian.circle_mask.to(
+                        device=outputs.device,
+                        dtype=outputs.dtype,
+                    )
+                )
+                cartesian_squared_error_sum += (
+                    (wrapped_outputs - cartesian_targets).square()
+                    * valid_mask
+                ).double().sum()
+                cartesian_valid_count += valid_mask.double().sum()
             if collect_predictions:
                 preds.append(outputs.detach().cpu())
 
     preds = torch.cat(preds, dim=0) if preds else None
 
-    # Synchronize validation loss across all processes (scalar only — NO gather)
-    avg_loss = val_loss / len(loader)
-    if is_distributed_training():
-        loss_tensor = torch.tensor([avg_loss], dtype=torch.float32, device=device)
-        dist.all_reduce(loss_tensor, op=dist.ReduceOp.SUM)
-        avg_loss = loss_tensor.item() / get_world_size()
+    if exact_cartesian_metric:
+        totals = torch.stack(
+            [cartesian_squared_error_sum, cartesian_valid_count]
+        )
+        if is_distributed_training():
+            dist.all_reduce(totals, op=dist.ReduceOp.SUM)
+        avg_loss = (
+            totals[0] / totals[1].clamp_min(1.0)
+        ).item() * criterion.cartesian_weight
+    else:
+        # Generic criteria retain the historical mean-of-batch-loss behavior.
+        avg_loss_tensor = val_loss / max(1, processed_batches)
+        if is_distributed_training():
+            dist.all_reduce(avg_loss_tensor, op=dist.ReduceOp.SUM)
+            avg_loss_tensor /= get_world_size()
+        avg_loss = avg_loss_tensor.item()
 
     return avg_loss, preds
 
@@ -529,10 +743,8 @@ def main(config):
         synchronize()
 
     # ── Data loaders ─────────────────────────────────────────────────
-    two_channel_split = config.get("data.split_channels", False)
-    input_dirs = config.get("data.input_dirs", None)
-    has_multiple_input_dirs = input_dirs is not None and isinstance(input_dirs, list) and len(input_dirs) > 1
-    transform = ROW_SPLIT_TRANSFORM if (two_channel_split and not has_multiple_input_dirs) else BASIC_TRANSFORM
+    transform = build_transform(config)
+    polar_size, cartesian_size = get_tensor_sizes(config)
 
     train_loader, val_loader = get_dataloaders(
         config, transform=transform, use_ddp=is_distributed_training()
@@ -585,6 +797,20 @@ def main(config):
     model_path = config.get("training.model_out", "./best_model.pth")
     checkpoint_path = checkpoint_path_for(config, model_path)
     num_epochs = int(config.get("training.epochs", 150))
+    grad_accum_steps = int(
+        os.environ.get(
+            "GRAD_ACCUM_STEPS",
+            config.get("training.grad_accum_steps", 1),
+        )
+    )
+    optimizer_steps_per_epoch = math.ceil(len(train_loader) / grad_accum_steps)
+    optimizer_step_budget = max_optimizer_steps(config)
+    total_optimizer_steps = (
+        optimizer_step_budget
+        if optimizer_step_budget is not None
+        else num_epochs * optimizer_steps_per_epoch
+    )
+    step_scheduler = scheduler_interval(config) == "step"
     train_criterion = TerrainRegressionLoss(
         gradient_weight=config.get("training.loss.gradient_weight", 0.0),
         l1_weight=config.get("training.loss.l1_weight", 0.0),
@@ -592,16 +818,23 @@ def main(config):
         radial_weight=config.get("training.loss.radial_weight", 0.0),
         cartesian_weight=config.get("training.loss.cartesian_weight", 0.0),
         distillation_weight=distillation_weight,
+        cartesian_output_size=cartesian_size,
     )
     if config.get("training.selection_metric", "polar_mse") == "cartesian_mse":
         val_criterion = TerrainRegressionLoss(
             polar_weight=0.0,
             cartesian_weight=1.0,
+            cartesian_output_size=cartesian_size,
         )
     else:
         val_criterion = torch.nn.MSELoss()
     optimizer = build_optimizer(model, config)
-    scheduler = build_scheduler(optimizer, config, num_epochs)
+    scheduler = build_scheduler(
+        optimizer,
+        config,
+        num_epochs,
+        total_optimizer_steps=total_optimizer_steps,
+    )
 
     precision = config.get("training.precision", "amp_fp16").lower()
     amp_enabled = device.type == "cuda" and precision in {"amp_fp16", "amp_bf16"}
@@ -611,9 +844,10 @@ def main(config):
     )
 
     start_epoch = 0
+    global_optimizer_step = 0
     best_val_loss = float("inf")
     if not config.get("training.from_scratch", False):
-        start_epoch, best_val_loss, resumed_path = resume_training(
+        start_epoch, best_val_loss, resumed_path, global_optimizer_step = resume_training(
             checkpoint_path,
             model_path,
             model,
@@ -621,11 +855,14 @@ def main(config):
             scheduler,
             scaler,
             device,
+            return_global_step=True,
+            optimizer_steps_per_epoch=optimizer_steps_per_epoch,
         )
         if is_main_process():
             if resumed_path:
                 print(
                     f"Resumed from {resumed_path} at epoch {start_epoch + 1}; "
+                    f"optimizer step={global_optimizer_step}; "
                     f"best val loss={best_val_loss:.6f}"
                 )
             else:
@@ -644,7 +881,20 @@ def main(config):
         mlflow.log_params({
             "lr": config.get("training.lr", 1e-4),
             "batch_size": config.get("training.batch_size", 16),
+            "effective_batch_size": (
+                config.get("training.batch_size", 16)
+                * get_world_size()
+                * grad_accum_steps
+            ),
             "epochs": num_epochs,
+            "max_optimizer_steps": optimizer_step_budget or 0,
+            "warmup_steps": config.get("training.warmup_steps", 0),
+            "scheduler_interval": scheduler_interval(config),
+            "polar_height": polar_size[0],
+            "polar_width": polar_size[1],
+            "cartesian_height": cartesian_size[0],
+            "cartesian_width": cartesian_size[1],
+            "seed": config.get("training.seed", 42),
             "model": config.get("model.name", "unet"),
             "variant": config.get("model.params.variant", ""),
             "hidden_size": config.get("model.params.hidden_size", 0),
@@ -659,12 +909,6 @@ def main(config):
         })
 
     # ── Training loop ────────────────────────────────────────────────
-    grad_accum_steps = int(
-        os.environ.get(
-            "GRAD_ACCUM_STEPS",
-            config.get("training.grad_accum_steps", 1),
-        )
-    )
     grad_clip_norm = float(config.get("training.grad_clip_norm", 1.0))
     early_stopping_patience = int(
         config.get("training.early_stopping_patience", 0)
@@ -675,16 +919,31 @@ def main(config):
         print(f"Effective batch size = {config.get('training.batch_size', 16)} × {get_world_size()} × {grad_accum_steps}")
 
     for epoch in range(start_epoch, num_epochs):
+        if (
+            optimizer_step_budget is not None
+            and global_optimizer_step >= optimizer_step_budget
+        ):
+            break
         if is_main_process():
-            print(f"Epoch {epoch+1}/{num_epochs} starting...")
+            print(
+                f"Epoch {epoch+1}/{num_epochs} starting at optimizer step "
+                f"{global_optimizer_step}..."
+            )
 
-        train_loss = train_one_epoch(
+        train_result = train_one_epoch(
             model, train_loader, train_criterion, optimizer, device,
             epoch=epoch, grad_accum_steps=grad_accum_steps,
             scaler=scaler, amp_enabled=amp_enabled, amp_dtype=amp_dtype,
             grad_clip_norm=grad_clip_norm,
             teacher_model=teacher_model,
+            scheduler=scheduler,
+            step_scheduler=step_scheduler,
+            global_optimizer_step=global_optimizer_step,
+            max_optimizer_step=optimizer_step_budget,
+            return_details=True,
         )
+        train_loss = train_result["loss"]
+        global_optimizer_step = train_result["global_optimizer_step"]
         val_loss, _ = validate(
             model,
             val_loader,
@@ -693,22 +952,28 @@ def main(config):
             amp_enabled=amp_enabled,
             amp_dtype=amp_dtype,
         )
-        scheduler.step()
+        if not step_scheduler:
+            scheduler.step()
 
         if is_main_process():
             print(
                 f"Epoch {epoch+1}/{num_epochs} | Train Loss: {train_loss:.4f} | "
                 f"Val Loss: {val_loss:.4f} | "
+                f"Optimizer Step: {global_optimizer_step} | "
                 f"RMSE in DB: {rmse_to_dB(np.sqrt(val_loss)):.6f}"
             )
-            mlflow.log_metrics(
-                {
-                    "train_loss": train_loss,
-                    "val_loss": val_loss,
-                    "lr": optimizer.param_groups[0]["lr"],
-                },
-                step=epoch,
-            )
+            metrics = {
+                "train_loss": train_loss,
+                "val_loss": val_loss,
+                "lr": optimizer.param_groups[0]["lr"],
+                "optimizer_step": global_optimizer_step,
+            }
+            metrics.update({
+                f"train_{name}": value
+                for name, value in train_result["components"].items()
+                if name != "total"
+            })
+            mlflow.log_metrics(metrics, step=global_optimizer_step)
 
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
@@ -729,6 +994,7 @@ def main(config):
                 epoch,
                 best_val_loss,
                 config,
+                global_optimizer_step=global_optimizer_step,
             )
 
         if is_distributed_training():
@@ -747,6 +1013,13 @@ def main(config):
         if should_stop:
             if is_main_process():
                 print(f"Early stopping after {epoch + 1} epochs.")
+            break
+        if train_result["stopped_at_step_budget"]:
+            if is_main_process():
+                print(
+                    f"Reached optimizer-step budget "
+                    f"{optimizer_step_budget}."
+                )
             break
 
     # ── Post-processing ──────────────────────────────────────────────
