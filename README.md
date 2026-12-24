@@ -65,6 +65,39 @@ python src/python/evaluate.py
 ```
 - Loads the best model and computes metrics on the validation set.
 
+### Field-data visualization
+
+The scripts in `scripts/field_data/` reproduce the exploratory viewer and
+Dedinje elevation plots. The supplied data is not included in this repository.
+The `.3ga` format, geographic alignment, signal units and survey coordinate
+datum have **not** been vendor-verified; overlays are for visualization, not
+calibration or model training. The `.3ga` layers are labeled predicted signal,
+not antenna gain.
+
+Build a self-contained offline viewer (Python standard library only):
+```bash
+python scripts/field_data/build_grid_viewer.py /path/to/field-data /path/to/grid-viewer.html
+```
+Open the HTML in a modern browser supporting `DecompressionStream`. It embeds
+the signal grids, so treat the output as sensitive wherever the input is sensitive.
+
+For the Dedinje survey and overlay plots, install the optional dependencies:
+```bash
+pip install -r requirements-field-data.txt
+```
+Download the public [Copernicus GLO-30 N44 E020 tile](https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N44_00_E020_00_DEM/Copernicus_DSM_COG_10_N44_00_E020_00_DEM.tif)
+and supply its path:
+```bash
+python scripts/field_data/plot_dedinje.py /path/to/field-data /path/to/N44_E020.tif /path/to/measurements.png
+python scripts/field_data/plot_dedinje.py /path/to/field-data /path/to/N44_E020.tif /path/to/overlay.png --overlay
+```
+These plots are specific to the BG22D1–D3 files and that tile. Copernicus is a
+**surface** elevation model including vegetation and buildings, not bare-earth
+terrain; see the [dataset and licence](https://registry.opendata.aws/copernicus-dem/).
+The overlay assumes EPSG:3909, the Serbia-specific transformation, 40 m pixels,
+and a particular grid origin and row orientation. Survey coordinates are
+plotted as if WGS84. Those assumptions need independent confirmation.
+
 ## Configuration
 All settings are managed in `default_config.json` using subkeys for logical grouping. Example:
 ```json

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio signal grid preview</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0d1117; color: #e6edf3; }
+body { max-width: 1040px; margin: auto; padding: 20px; line-height: 1.5; }
+h1 { margin: 0 0 4px; font-size: 1.5rem; } p { margin: 8px 0; color: #b7c3d0; }
+.notice { border-left: 3px solid #d29922; background: #211b10; padding: 10px 14px; margin: 16px 0; }
+label { display: grid; gap: 4px; font-size: .9rem; margin: 14px 0; }
+select { font: inherit; background: #21262d; color: inherit; border: 1px solid #6e7681; padding: 7px; border-radius: 6px; }
+.frame { background: #161b22; border: 1px solid #30363d; padding: 12px; overflow: auto; }
+canvas { display: block; image-rendering: pixelated; width: 100%; max-width: 900px; height: auto; background: #30363d; }
+.legend { height: 14px; max-width: 400px; background: linear-gradient(90deg, #281c71, #1873a3, #27ad86, #f3d54e, #f65b33); margin-top: 16px; }
+.ticks { max-width: 400px; display: flex; justify-content: space-between; font-size: .85rem; }
+.stats { font-variant-numeric: tabular-nums; } .muted { font-size: .85rem; }
+</style></head><body>
+<h1>Radio signal grids</h1>
+<p>Local, offline preview of supplied binary coverage layers.</p>
+<div class="notice"><strong>Exploratory decoding:</strong> values and dimensions are inferred, not vendor-verified. Pixel positions follow stored row order: geographic location, projection and north direction are unverified. Do not compare grid pixels with GPS measurements yet. Gray marks the presumed no-data value (−1001).</div>
+<label>Coverage layer <select id="layer"></select></label>
+<p class="stats" id="info">Loading…</p>
+<div class="frame"><canvas id="grid" aria-label="Radio signal grid"></canvas></div>
+<div class="legend"></div><div class="ticks"><span>≤ −140</span><span>−90</span><span>≥ −40</span></div>
+<p class="muted">Color scale: inferred signal strength, likely dBm; values outside the scale are clipped. Hover for the original value. Gray is not a measured signal.</p>
+<p class="stats" id="hover">Move the pointer over the grid to inspect a cell.</p>
+<script>
+const layers = __LAYERS__;
+const select = document.getElementById("layer"), canvas = document.getElementById("grid");
+const context = canvas.getContext("2d"), info = document.getElementById("info");
+const hover = document.getElementById("hover");
+let current = null, values = null, requestId = 0;
+const stops = [[40,28,113],[24,115,163],[39,173,134],[243,213,78],[246,91,51]];
+for (const layer of layers) select.add(new Option(`${layer.name} — ${layer.kind}`, layer.name));
+function color(value) {
+  const scaled = Math.max(0, Math.min(1, (value + 140) / 100)) * 4;
+  const i = Math.min(3, Math.floor(scaled)), t = scaled - i;
+  return stops[i].map((x, c) => Math.round(x * (1-t) + stops[i+1][c] * t));
+}
+async function show() {
+  const request = ++requestId;
+  const layer = layers.find(item => item.name === select.value);
+  info.textContent = `Loading ${layer.name}…`;
+  try {
+    const raw = Uint8Array.from(atob(layer.data), c => c.charCodeAt(0));
+    const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate"));
+    const buffer = await new Response(stream).arrayBuffer();
+    if (request !== requestId) return;
+    if (buffer.byteLength !== layer.width * layer.height * 4) throw new Error("Unexpected raster length");
+    const view = new DataView(buffer);
+    const vals = new Float32Array(layer.width * layer.height);
+    const image = new ImageData(layer.width, layer.height);
+    for (let i = 0; i < vals.length; i++) {
+      const value = view.getFloat32(i * 4, true);
+      vals[i] = value;
+      const rgb = value === -1001 ? [48,54,61] : color(value);
+      image.data.set([...rgb, 255], i * 4);
+    }
+    canvas.width = layer.width; canvas.height = layer.height;
+    context.putImageData(image, 0, 0);
+    current = layer; values = vals;
+    info.textContent = `${layer.kind} · ${layer.width} × ${layer.height} pixels · ${layer.valid.toLocaleString()} non-missing values · range ${layer.min.toFixed(1)} to ${layer.max.toFixed(1)}`;
+    hover.textContent = "Move the pointer over the grid to inspect a cell.";
+  } catch (error) {
+    if (request === requestId) info.textContent = `Unable to render ${layer.name}: ${error.message}`;
+  }
+}
+canvas.addEventListener("mousemove", event => {
+  if (!current) return;
+  const rect = canvas.getBoundingClientRect();
+  const x = Math.min(current.width-1, Math.max(0, Math.floor((event.clientX - rect.left) * current.width / rect.width)));
+  const y = Math.min(current.height-1, Math.max(0, Math.floor((event.clientY - rect.top) * current.height / rect.height)));
+  const value = values[y * current.width + x];
+  hover.textContent = `Column ${x}, row ${y} · ${value === -1001 ? "no data" : value.toFixed(2) + " (likely dBm)"}`;
+});
+select.addEventListener("change", show);
+show();
+</script></body></html>

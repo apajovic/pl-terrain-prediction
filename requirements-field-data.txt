@@ -1,0 +1,5 @@
+# Optional dependencies for the field-data visualizations.
+numpy
+matplotlib
+pillow
+pyproj
